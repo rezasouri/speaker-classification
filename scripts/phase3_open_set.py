@@ -14,6 +14,7 @@ from speaker_classification.phase3 import recovery_evidence
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--specialist-ablation", action="store_true")
+    parser.add_argument("--silero", action="store_true")
     args = parser.parse_args()
 
     out = Path("reports/phase3")
@@ -29,11 +30,25 @@ def main():
             variant = [name if name != substituted else "eres2netv2" for name in names]
             evaluate_variant(out, labels, sources, probes, cfg, variant, substituted)
     else:
-        probes = {name: load_vectors(name, "phase3_wave") for name in cfg["recovery_models"]}
-        evaluate_variant(out, labels, sources, probes, cfg, cfg["recovery_models"])
+        scope = "phase3_silero" if args.silero else "phase3_wave"
+        probes = {name: load_vectors(name, scope) for name in cfg["recovery_models"]}
+        filename = "open_set_silero_results.csv" if args.silero else "open_set_results.csv"
+        evaluate_variant(
+            out, labels, sources, probes, cfg, cfg["recovery_models"], output_name=filename
+        )
 
 
-def evaluate_variant(out, labels, sources, probes, cfg, models, substituted=None):
+def evaluate_variant(
+    out,
+    labels,
+    sources,
+    probes,
+    cfg,
+    models,
+    substituted=None,
+    *,
+    output_name="open_set_results.csv",
+):
     cfg = dict(cfg, recovery_models=models)
     results = []
     modal = (
@@ -62,7 +77,7 @@ def evaluate_variant(out, labels, sources, probes, cfg, models, substituted=None
                 )
             )
     if substituted is None:
-        pd.DataFrame(results).to_csv(out / "open_set_results.csv", index=False)
+        pd.DataFrame(results).to_csv(out / output_name, index=False)
         return
     rows = []
     for (floor, margin), cases in pd.DataFrame(results).groupby(["floor", "margin"]):
