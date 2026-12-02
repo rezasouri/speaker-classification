@@ -45,3 +45,5 @@ OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 .venv/bin/python scripts/phase3_validat
 ```
 
 The full fresh script uses a new cache namespace for this campaign. Reruns resume partial progress. The representative script directly invokes all six model adapters on raw waveforms each run and bypasses both segment and vector caches. Numerical parity requires cosine at least 0.999 and separate partition/status equality.
+
+Run `.venv/bin/python scripts/phase3_open_set.py --specialist-ablation` to reproduce the ERes2NetV2 substitutions on known and deliberately absent identities.
