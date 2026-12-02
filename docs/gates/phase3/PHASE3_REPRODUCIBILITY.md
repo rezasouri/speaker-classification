@@ -47,3 +47,5 @@ OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 .venv/bin/python scripts/phase3_validat
 The full fresh script uses a new cache namespace for this campaign. Reruns resume partial progress. The representative script directly invokes all six model adapters on raw waveforms each run and bypasses both segment and vector caches. Numerical parity requires cosine at least 0.999 and separate partition/status equality.
 
 Run `.venv/bin/python scripts/phase3_open_set.py --specialist-ablation` to reproduce the ERes2NetV2 substitutions on known and deliberately absent identities.
+
+Run `.venv/bin/python scripts/phase3_neural_vad.py` to benchmark corrected Silero preprocessing on the 587 frozen rejects. For an independent labeled collection, run the production CLI on the audio directory and score the resulting Parquet with `scripts/phase3_external_score.py --dataset ROOT --predictions PREDICTIONS --reference REFERENCE.csv --output METRICS.json`. The reference CSV requires one row per recording and the columns relative_path and speaker. The scorer was checked against all 21,187 existing recordings.
