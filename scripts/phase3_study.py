@@ -117,6 +117,19 @@ def main():
                 short.speaker.isin(sample.speaker) & ~short.fingerprint.isin(p.fingerprint)
             ].drop_duplicates("fingerprint")
             data = pd.concat([population, rejected], ignore_index=True)
+            results.append(
+                dict(
+                    fold=fold,
+                    part=part,
+                    preprocessing="no_recovery",
+                    selected=False,
+                    recordings=len(data),
+                    recovered=0,
+                    **clustering_metrics(
+                        data.speaker.to_numpy(), data.label_index.to_numpy(dtype=int)
+                    ),
+                )
+            )
             candidates = {}
             for mode in probes:
                 e = recovery_evidence(data, ref, probes[mode], cfg)

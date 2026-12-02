@@ -129,6 +129,20 @@ def main():
             "verify full CLI",
         ),
     ]
+    timing_file = OUT / "research_runtime.csv"
+    timing = pd.read_csv(timing_file).set_index("stage") if timing_file.exists() else pd.DataFrame()
+    stages = {
+        "oracle_bounds": "oracle",
+        "ablation_results": "study",
+        "model_comparison": "evidence",
+        "ensemble_comparison": "evidence",
+        "open_set_results": "open_set",
+        "clustering_comparison": "residuals",
+        "nested_evaluation_results": "study",
+        "confidence_summary": "evidence",
+        "robustness_results": "stress",
+        "nested_verifier_fusion": "fusion",
+    }
     for filename, hypothesis, population, result, decision in cases:
         file = OUT / filename
         assert file.is_file()
@@ -146,7 +160,12 @@ def main():
                 parameters=json.dumps(cfg, sort_keys=True),
                 random_seed=2026,
                 metrics=filename,
-                runtime="per-stage seconds where logged",
+                runtime_seconds=float(timing.loc[stages[file.stem], "elapsed_seconds"])
+                if stages.get(file.stem) in timing.index
+                else None,
+                peak_process_ram_mib=float(timing.loc[stages[file.stem], "peak_process_ram_mib"])
+                if stages.get(file.stem) in timing.index
+                else None,
                 resource_usage="phase3_wave.csv, phase3_trim.csv, full_cli/initial/run_summary.json",
                 result=result,
                 decision=decision,
@@ -158,7 +177,9 @@ def main():
         str(p): digest(p)
         for root in (OUT, GATE)
         for p in sorted(root.rglob("*"))
-        if p.is_file() and p.name != "verified_artifact_hashes.json"
+        if p.is_file()
+        and p.name not in {"verified_artifact_hashes.json", "full_fresh.log"}
+        and (not p.is_relative_to(OUT / "full_fresh") or (OUT / "full_fresh/parity.json").is_file())
     }
     (GATE / "verified_artifact_hashes.json").write_text(json.dumps(hashes, indent=2) + "\n")
 
