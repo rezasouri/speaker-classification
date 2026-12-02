@@ -74,14 +74,26 @@ def main():
     archive = pd.read_parquet(root / "final_speaker_labels.parquet").sort_index()
     assert final.index.equals(archive.index)
     mask = archive.label_index.ge(0)
+    accepted_match = bool(final.label_index.ge(0).equals(mask))
+    candidates_match = bool(
+        np.array_equal(pd.factorize(final.candidate_id)[0], pd.factorize(archive.candidate_id)[0])
+    )
+    recovered = archive.status.eq("RECOVERED")
     result = dict(
+        recordings=len(final),
         models=parity,
+        accepted_mask_equal=accepted_match,
+        candidate_partition_equal=candidates_match,
+        matching_recovered_statuses=int(final.loc[recovered, "status"].eq("RECOVERED").sum()),
+        archived_recovered=int(recovered.sum()),
         matching_statuses=int(final.status.eq(archive.status).sum()),
         partition_ari=float(
             adjusted_rand_score(final.loc[mask, "label_index"], archive.loc[mask, "label_index"])
         ),
     )
     (out / "parity.json").write_text(json.dumps(result, indent=2))
+    assert all(model["below_0999"] == 0 for model in parity.values())
+    assert accepted_match and candidates_match
     assert result["matching_statuses"] == len(final) and result["partition_ari"] == 1
 
 
