@@ -48,6 +48,39 @@ def main():
         "perfect_all": speakers,
     }
     metrics = {name: evaluate(speakers, labels) for name, labels in cases.items()}
+    final_path = out / "final_speaker_labels.parquet"
+    if final_path.is_file():
+        final = pd.read_parquet(final_path).reindex(rows.audio_id)
+        phase3 = final.label_index.to_numpy(dtype=int)
+        assigned = phase3 >= 0
+        counts = np.bincount(speakers[assigned], minlength=len(np.unique(speakers)))
+        remaining = np.bincount(speakers[~assigned], minlength=len(counts))
+        # Exact optimization over how many remaining clips to recover from each speaker.
+        # Each allocation contributes existing-to-new and new-to-new same-speaker pairs.
+        total = metrics["perfect_all"]["true_positive_pairs"]
+        current = int(np.sum(counts * (counts - 1) // 2))
+        best = np.array([0], dtype=np.int64)
+        for assigned_count, available in zip(counts, remaining, strict=True):
+            expanded = np.full(len(best) + available, -1, dtype=np.int64)
+            for recovered in range(available + 1):
+                gained = assigned_count * recovered + recovered * (recovered - 1) // 2
+                segment = expanded[recovered : recovered + len(best)]
+                np.maximum(segment, best + gained, out=segment)
+            best = expanded
+        additions = int(np.flatnonzero(current + best >= 0.98 * total)[0])
+        metrics["phase3_perfect_current_coverage"] = evaluate(
+            speakers, np.where(assigned, speakers, -1)
+        )
+        (out / "phase3_recall_gap.json").write_text(
+            json.dumps(
+                dict(
+                    target=0.98,
+                    minimum_additional_oracle_assignments=additions,
+                    assumption="All existing assignments and additional oracle assignments are correct",
+                ),
+                indent=2,
+            )
+        )
     (out / "oracle_bounds.json").write_text(json.dumps(metrics, indent=2))
     print(
         pd.DataFrame(metrics)
