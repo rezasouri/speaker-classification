@@ -1,0 +1,16 @@
+.venv*/
+.uv-cache/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+metadata/
+models/
+cache/
+embeddings/
+experiments/
+reports/
+*.wav
+*.flac
+*.mp3
+*.ogg
+*.m4a

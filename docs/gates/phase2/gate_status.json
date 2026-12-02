@@ -1,0 +1,16 @@
+{
+  "baseline_freeze_status": "PASS",
+  "production_acceptance_status": "FAIL",
+  "git_branch": "master",
+  "git_tag": "phase2-baseline-v1.0.0",
+  "initial_head": null,
+  "remote_status": "no remote configured",
+  "tests_executed": 27,
+  "tests_passed": 27,
+  "cached_full_replays": 2,
+  "equivalent_partitions": true,
+  "dataset_unchanged": true,
+  "unmet_production_targets": ["pairwise recall", "pairwise F1", "B-Cubed F1"],
+  "unverified": ["untouched speaker generalization", "session transfer", "assignment probability calibration", "cold extraction equivalence", "cross-device determinism", "production workload capacity"],
+  "retained_only": ["outer fold scores"]
+}

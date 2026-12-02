@@ -1,0 +1,26 @@
+[project]
+name = "speaker-classification"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "torch==2.8.0", "torchaudio==2.8.0", "speechbrain>=1.0,<2",
+  "huggingface-hub<1", "transformers>=4.51,<5",
+  "numpy", "scipy", "scikit-learn>=1.6", "pandas", "pyarrow",
+  "soundfile", "pyyaml", "silero-vad", "matplotlib", "igraph", "leidenalg", "faiss-cpu", "onnxruntime-gpu==1.22.0",
+]
+[dependency-groups]
+dev = ["pytest", "ruff", "pyright"]
+[project.scripts]
+speaker-classification = "speaker_classification.cli:main"
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+[tool.uv.sources]
+torch = { index = "pytorch-cu128", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" }
+torchaudio = { index = "pytorch-cu128", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" }
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+[tool.ruff]
+line-length = 100

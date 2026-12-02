@@ -1,0 +1,8 @@
+frozen: experiments/frozen.yaml
+segment_seconds: 5
+segments: 2
+minimum_seconds: 0.6
+batch_size: 16
+dense_limit: 2500
+neighbors: 35
+seed: 2026

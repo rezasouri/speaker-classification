@@ -1,0 +1,17 @@
+core_seconds: 2
+core_method: sparse
+neighbors: 75
+resolution: 0.5
+prototype: robust
+minimum_core: 2
+assign: true
+strategy: wespeaker
+margin: 0.045
+merge: moderate
+merge_multimodel: true
+iterations: 2
+update: false
+discover: true
+seed: 2026
+calibration: reports/phase2/calibration.json
+frozen_from: phase1_original_calibration_and_validation

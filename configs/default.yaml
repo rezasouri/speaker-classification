@@ -1,0 +1,12 @@
+dataset: /media/nobka/3444409f-f61c-4c3e-80c1-d62151c24c04/sound_data
+models: [ecapa, campp, eres2netv2, wavlm, titanet, wespeaker]
+segment_seconds: 5
+segments: 2
+minimum_seconds: 0.6
+batch_size: 16
+dense_limit: 2500
+neighbors: 35
+seed: 2026
+benchmark_per_speaker: 120
+
+cache_segments: true

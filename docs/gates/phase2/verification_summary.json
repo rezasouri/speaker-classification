@@ -1,0 +1,228 @@
+{
+  "replay_verification.json": {
+    "recordings": 21187,
+    "runs": 2,
+    "partitions_match_archive": true,
+    "partitions_match_each_other": true,
+    "candidate_partitions_match": true,
+    "decision_logs_match": true,
+    "original_regression_recomputed": true,
+    "outer_split_disjointness_verified": true,
+    "outer_fold_metrics_source": "retained",
+    "torch_version": "2.8.0+cu128",
+    "wespeaker_source_revision": "9fecd6cb4f47475d01761d87c826298dff4ef18c"
+  },
+  "source_before.json": {
+    "paths": 21188,
+    "audio_manifest_rows": 21187,
+    "inventory_sha256": "ce3adbf463b5fbb9ddd6b3a4065b0236ea03e47d6d58a530d7d373f3d41b9448",
+    "checked_audio_sha256": 200,
+    "sample_seed": 20262,
+    "mismatches": 0,
+    "mount_options": "ro,nosuid,nodev,relatime,norecovery,errors=remount-ro"
+  },
+  "source_after.json": {
+    "paths": 21188,
+    "audio_manifest_rows": 21187,
+    "inventory_sha256": "ce3adbf463b5fbb9ddd6b3a4065b0236ea03e47d6d58a530d7d373f3d41b9448",
+    "checked_audio_sha256": 200,
+    "sample_seed": 20262,
+    "mismatches": 0,
+    "mount_options": "ro,nosuid,nodev,relatime,norecovery,errors=remount-ro"
+  },
+  "regression_recomputed.json": {
+    "pairwise_precision": 1.0,
+    "pairwise_recall": 1.0,
+    "pairwise_f1": 1.0,
+    "bcubed_precision": 1.0,
+    "bcubed_recall": 1.0,
+    "bcubed_f1": 1.0,
+    "speaker_balanced_bcubed_f1": 1.0,
+    "ari": 1.0,
+    "ami": 1.0,
+    "nmi": 1.0,
+    "homogeneity": 1.0,
+    "completeness": 1.0,
+    "v_measure": 1.0,
+    "purity": 1.0,
+    "inverse_purity": 1.0,
+    "hungarian_accuracy": 1.0,
+    "true_speakers": 5,
+    "estimated_speakers": 5,
+    "count_error": 0,
+    "relative_count_error": 0.0,
+    "false_merge_rate": 0.0,
+    "false_split_rate": 0.0,
+    "coverage": 1.0,
+    "rejection_rate": 0.0
+  },
+  "phase1_regression_recomputed.json": {
+    "pairwise_precision": 1.0,
+    "pairwise_recall": 1.0,
+    "pairwise_f1": 1.0,
+    "bcubed_precision": 1.0,
+    "bcubed_recall": 1.0,
+    "bcubed_f1": 1.0,
+    "speaker_balanced_bcubed_f1": 1.0,
+    "ari": 1.0,
+    "ami": 1.0,
+    "nmi": 1.0,
+    "homogeneity": 1.0,
+    "completeness": 1.0,
+    "v_measure": 1.0,
+    "purity": 1.0,
+    "inverse_purity": 1.0,
+    "hungarian_accuracy": 1.0,
+    "true_speakers": 5,
+    "estimated_speakers": 5,
+    "count_error": 0,
+    "relative_count_error": 0.0,
+    "false_merge_rate": 0.0,
+    "false_split_rate": 0.0,
+    "coverage": 1.0,
+    "rejection_rate": 0.0
+  },
+  "embedding_integrity.json": [
+    {
+      "path": "embeddings/wespeaker/vectors.npz",
+      "sha256": "8a0fe1f96418509f540cf61e8068fb447d38e6b9e66f8da344b73f83614159e3",
+      "count": 2307,
+      "dimension": 256,
+      "max_norm_error": 1.1920928955078125e-07
+    },
+    {
+      "path": "embeddings/descriptive/wespeaker/vectors.npz",
+      "sha256": "41b623d53eabc4baf57e433776fe3c6cf2b6411885495c5a4a257692e66cfdcf",
+      "count": 20600,
+      "dimension": 256,
+      "max_norm_error": 1.1920928955078125e-07
+    },
+    {
+      "path": "embeddings/titanet/vectors.npz",
+      "sha256": "8f27c345e474b004b790c2e2d11e2680ae496d9939fee6189bf0dd042917a056",
+      "count": 2307,
+      "dimension": 192,
+      "max_norm_error": 1.1920928955078125e-07
+    },
+    {
+      "path": "embeddings/phase2_full/titanet/vectors.npz",
+      "sha256": "4179115eb267984a169d133354157d32c0ceca812c498b74ab3bc2575510922e",
+      "count": 20600,
+      "dimension": 192,
+      "max_norm_error": 1.1920928955078125e-07
+    },
+    {
+      "path": "embeddings/eres2netv2/vectors.npz",
+      "sha256": "f32c43404d26eb0694613aa312725cce7f08fd40c6e9795fea6e282eb240df1a",
+      "count": 2307,
+      "dimension": 192,
+      "max_norm_error": 1.1920928955078125e-07
+    },
+    {
+      "path": "embeddings/phase2_full/eres2netv2/vectors.npz",
+      "sha256": "6a158d831495aff5cf6c03a39ae9d530b28a377b5f59eab5ec27858cbd38b11a",
+      "count": 20600,
+      "dimension": 192,
+      "max_norm_error": 1.1920928955078125e-07
+    },
+    {
+      "path": "embeddings/campp/vectors.npz",
+      "sha256": "a73a0903cf813f4be1fb4f5db5ed7947aab612fef781b0a2622396f32cf31568",
+      "count": 2307,
+      "dimension": 512,
+      "max_norm_error": 1.1920928955078125e-07
+    },
+    {
+      "path": "embeddings/phase2_full/campp/vectors.npz",
+      "sha256": "310169e738db41084589df7db76b74055c269e43659b7faf0fb942b34435dacf",
+      "count": 20600,
+      "dimension": 512,
+      "max_norm_error": 1.1920928955078125e-07
+    },
+    {
+      "path": "embeddings/ecapa/vectors.npz",
+      "sha256": "75290b9d6866114e05d218bb0799b64fc8e574e02e83583ee8992381be3d0b5e",
+      "count": 2307,
+      "dimension": 192,
+      "max_norm_error": 1.1920928955078125e-07
+    },
+    {
+      "path": "embeddings/phase2_full/ecapa/vectors.npz",
+      "sha256": "771a5266bcc9338a9d8751f014cfc4b5d3ed2de5138463610fc61ac299eb63a3",
+      "count": 20600,
+      "dimension": 192,
+      "max_norm_error": 1.1920928955078125e-07
+    },
+    {
+      "path": "embeddings/wavlm/vectors.npz",
+      "sha256": "ce3c19b19a57ecf62ade37e045c2a1d89e5831fe5ed727e7046def2b330830a6",
+      "count": 2307,
+      "dimension": 512,
+      "max_norm_error": 1.1920928955078125e-07
+    },
+    {
+      "path": "embeddings/phase2_full/wavlm/vectors.npz",
+      "sha256": "2fec1320a094bdf358bb04809bc13ebc7d1e8ff9c5cd86dd0fa8823c887a27d3",
+      "count": 20600,
+      "dimension": 512,
+      "max_norm_error": 1.1920928955078125e-07
+    }
+  ],
+  "commands": [
+    {
+      "step": "source_before",
+      "exit_code": 0,
+      "elapsed_ms": 1058,
+      "command": ".venv/bin/python scripts/phase2_gate_data.py before"
+    },
+    {
+      "step": "lock",
+      "exit_code": 0,
+      "elapsed_ms": 7,
+      "command": "uv lock --check --offline"
+    },
+    {
+      "step": "worker_lock",
+      "exit_code": 0,
+      "elapsed_ms": 12,
+      "command": "uv lock --check --offline --project configs/titanet-worker"
+    },
+    {
+      "step": "pytest",
+      "exit_code": 0,
+      "elapsed_ms": 7482,
+      "command": ".venv/bin/python -m pytest -q -ra"
+    },
+    {
+      "step": "ruff",
+      "exit_code": 0,
+      "elapsed_ms": 6,
+      "command": ".venv/bin/ruff check --select E4,E7,E9,F,I,UP,B src scripts tests"
+    },
+    {
+      "step": "pyright",
+      "exit_code": 0,
+      "elapsed_ms": 14331,
+      "command": ".venv/bin/pyright --pythonpath .venv/bin/python src"
+    },
+    {
+      "step": "phase1_regression",
+      "exit_code": 0,
+      "elapsed_ms": 861,
+      "command": ".venv/bin/python scripts/phase2_gate_data.py phase1_regression"
+    },
+    {
+      "step": "replay",
+      "exit_code": 0,
+      "elapsed_ms": 16147,
+      "command": ".venv/bin/python scripts/phase2_gate_data.py replay"
+    },
+    {
+      "step": "source_after",
+      "exit_code": 0,
+      "elapsed_ms": 1041,
+      "command": ".venv/bin/python scripts/phase2_gate_data.py after"
+    }
+  ],
+  "pytest_summary": "27 passed in 6.85s"
+}

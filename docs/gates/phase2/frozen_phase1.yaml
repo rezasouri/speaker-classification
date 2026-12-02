@@ -1,0 +1,67 @@
+selection:
+  model: wespeaker
+  strategy: individual
+  algorithm: spectral
+  threshold: 0.39059144258499146
+  tuning: 1.0
+  refine: false
+calibration:
+  seed: 2026
+  thresholds:
+    ecapa: 0.4129394590854645
+    campp: 0.41713935136795044
+    eres2netv2: 0.5541024804115295
+    wavlm: 0.9341809153556824
+    titanet: 0.3785427212715149
+    wespeaker: 0.39059144258499146
+  logistics:
+    ecapa:
+    - 17.6566162109375
+    - -5.323655128479004
+    campp:
+    - 18.926240921020508
+    - -6.532447338104248
+    eres2netv2:
+    - 20.894166946411133
+    - -9.604459762573242
+    wavlm:
+    - 19.4189453125
+    - -16.20357894897461
+    titanet:
+    - 20.86684226989746
+    - -6.626978874206543
+    wespeaker:
+    - 20.942258834838867
+    - -7.034639835357666
+  weights:
+  - 0.1690084303492573
+  - 0.16940987555198714
+  - 0.17583299879566439
+  - 0.13769570453633076
+  - 0.1730228823765556
+  - 0.17503010839020475
+  fusion:
+  - - -3.1327555179595947
+    - -0.9152952432632446
+    - 4.039752960205078
+    - -2.5305898189544678
+    - 9.277650833129883
+    - 13.27165412902832
+  - -5.892300128936768
+models:
+- ecapa
+- campp
+- eres2netv2
+- wavlm
+- titanet
+- wespeaker
+acceptance_threshold: 0.0
+extraction:
+  segment_seconds: 5
+  segments: 2
+  minimum_seconds: 0.6
+  batch_size: 16
+sparse:
+  neighbors: 75
+  resolution: 0.5
+  refine: true
