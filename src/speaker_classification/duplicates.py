@@ -42,14 +42,17 @@ def landmarks(path: str) -> list[tuple[int, int]]:
     return result
 
 
-def near_duplicates(rows: pd.DataFrame) -> pd.DataFrame:
+def near_duplicates(
+    rows: pd.DataFrame,
+    *,
+    prior: Path = Path("metadata/near_duplicate_signature.txt"),
+    output: Path = Path("reports/near_duplicate_candidates.csv"),
+) -> pd.DataFrame:
     """Flag cross-label pairs with many matching landmarks at a common time offset."""
     fingerprint = sha256(b"landmarks-v1")
     for row in rows[["audio_id", "fingerprint", "speaker"]].itertuples(index=False, name=None):
         fingerprint.update("\0".join(row).encode())
     signature = fingerprint.hexdigest()
-    prior = Path("metadata/near_duplicate_signature.txt")
-    output = Path("reports/near_duplicate_candidates.csv")
     if prior.exists() and output.exists() and prior.read_text() == signature:
         return pd.read_csv(output)
     identifiers = rows.audio_id.to_numpy()

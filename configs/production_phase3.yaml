@@ -1,0 +1,30 @@
+core_seconds: 2
+core_method: sparse
+neighbors: 75
+resolution: 0.5
+prototype: robust
+minimum_core: 2
+assign: true
+strategy: wespeaker
+margin: 0.045
+merge: moderate
+merge_multimodel: true
+iterations: 2
+update: false
+discover: true
+seed: 2026
+calibration: docs/gates/phase2/frozen_calibration.json
+frozen_from: phase1_original_calibration_and_validation
+short_extraction:
+  minimum_seconds: 0.25
+  segment_seconds: 5
+  segments: 1
+  batch_size: 16
+  wespeaker_runtime: torch
+recovery_models: [wespeaker, titanet, campp]
+# Fixed before inspecting recovery outcomes. All three models must agree.
+recovery_minimum_cosine: 0.30
+recovery_minimum_margin: 0.10
+recovery_minimum_speech: 0.25
+embedding_scope: phase3_production
+extraction_config: docs/gates/phase2/frozen_phase1.yaml

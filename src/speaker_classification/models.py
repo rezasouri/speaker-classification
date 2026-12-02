@@ -222,6 +222,10 @@ def extract_one(audio: pd.DataFrame, name: str, config: dict, device: str) -> di
             "augmentation",
         )
     }
+    if "cache_namespace" in config:
+        parameters["cache_namespace"] = config["cache_namespace"]
+    if config.get("vad") == "silero":
+        parameters["silero_callback_revision"] = 1
     if "aggregation" in config:
         parameters["aggregation"] = config["aggregation"]
     cache_key = sha256(
@@ -243,6 +247,8 @@ def extract_one(audio: pd.DataFrame, name: str, config: dict, device: str) -> di
 
         def vad(wave):
             return get_speech_timestamps(wave, speech_model, sampling_rate=16000)
+
+        vad_callback = vad
 
     if device == "cuda":
         torch.cuda.reset_peak_memory_stats()

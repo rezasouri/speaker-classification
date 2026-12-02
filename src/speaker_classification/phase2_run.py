@@ -386,15 +386,18 @@ def run_full(config: Path, output=OUT, *, require_full=True):
     print(json.dumps({"summary": stats, "comparison": comparison}, indent=2), flush=True)
 
 
-def run_unlabeled(root: Path, config: Path, output: Path, device: str):
+def run_unlabeled(root: Path, config: Path, output: Path, device: str, *, audio=None, scope=None):
     from .pipeline import extract
 
     settings = yaml.safe_load(config.read_text())
     calibration = json.loads(Path(settings["calibration"]).read_text())
-    phase1 = yaml.safe_load(Path("experiments/frozen.yaml").read_text())
-    audio = manifest(root, phase1["extraction"]["minimum_seconds"])
+    phase1 = yaml.safe_load(
+        Path(settings.get("extraction_config", "experiments/frozen.yaml")).read_text()
+    )
+    if audio is None:
+        audio = manifest(root, phase1["extraction"]["minimum_seconds"])
     output.mkdir(parents=True, exist_ok=True)
-    scope = "phase2_production"
+    scope = scope or settings.get("embedding_scope", "phase2_production")
     extractor = {**phase1["extraction"], "output_scope": scope, "wespeaker_runtime": "torch"}
     sources = {}
     if audio.exclusion_reason.eq("").any():
