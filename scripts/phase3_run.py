@@ -3,11 +3,13 @@
 import argparse
 import hashlib
 import json
+import logging
 import resource
 import time
 from pathlib import Path
 from uuid import uuid4
 
+import numpy as np
 import pandas as pd
 import torch
 import yaml
@@ -17,6 +19,9 @@ from speaker_classification.benchmark import load_vectors
 from speaker_classification.phase2_run import run_unlabeled, sources_for_full
 from speaker_classification.phase3 import recovery_evidence, write_predictions
 from speaker_classification.pipeline import extract
+from speaker_classification.recovery_calibration import RecoveryCalibrator
+
+LOG = logging.getLogger(__name__)
 
 
 def main():
@@ -27,6 +32,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--config", type=Path, default=Path("configs/production_phase3.yaml"))
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cuda")
+    parser.add_argument("--recovery-calibrator", type=Path, help="Path to recovery calibrator JSON")
     args = parser.parse_args()
     started = time.monotonic()
     torch.set_num_threads(2)
@@ -77,6 +83,42 @@ def main():
     if args.archive:
         labels = pd.read_parquet(labels_path)
     evidence = recovery_evidence(labels, references, probes, settings)
+
+    # Apply recovery calibrator if provided
+    calibrator = None
+    if args.recovery_calibrator and args.recovery_calibrator.exists():
+        calibrator = RecoveryCalibrator.load(args.recovery_calibrator)
+        LOG.info(f"Loaded recovery calibrator from {args.recovery_calibrator}")
+
+    if calibrator is not None and calibrator.fitted:
+        # Compute recovery probabilities for accepted recoveries
+        recovered = evidence.loc[evidence.accepted].copy()
+        if len(recovered) > 0:
+            # Build feature dataframe for calibration
+            target_cols = [c for c in evidence.columns if c.endswith("_target")]
+            cosine_cols = [c for c in evidence.columns if c.endswith("_cosine")]
+            margin_cols = [c for c in evidence.columns if c.endswith("_margin")]
+            recovered["model_agreement"] = recovered[target_cols].apply(
+                lambda row: row.nunique() if row.notna().all() else 0, axis=1
+            )
+            recovered["recovery_min_cosine"] = recovered[cosine_cols].min(axis=1)
+            recovered["recovery_margin"] = recovered[margin_cols].min(axis=1)
+            recovered["recovery_speech_duration"] = labels.set_index("audio_id").loc[recovered.index, "speech_duration"].values
+
+            feature_df = pd.DataFrame({
+                "recovery_min_cosine": recovered["recovery_min_cosine"],
+                "recovery_margin": recovered["recovery_margin"],
+                "recovery_speech_duration": recovered["recovery_speech_duration"],
+                "model_agreement": recovered["model_agreement"],
+            })
+            probs = calibrator.predict_proba(feature_df)
+            evidence.loc[evidence.accepted, "recovery_probability"] = probs
+            LOG.info(f"Computed recovery probabilities for {len(probs)} recovered recordings")
+        else:
+            evidence["recovery_probability"] = np.nan
+    else:
+        evidence["recovery_probability"] = np.nan
+
     final = write_predictions(labels, evidence, output)
     summary = dict(
         recordings=len(final),

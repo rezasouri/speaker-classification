@@ -59,6 +59,8 @@ def write_predictions(labels, evidence, output):
     labels.loc[accepted.index, "status"] = "RECOVERED"
     labels.loc[accepted.index, "model_support"] = len(evidence.filter(like="_target").columns)
     labels["recovery_min_cosine"] = accepted.filter(like="_cosine").min(axis=1)
+    if "recovery_probability" in evidence.columns:
+        labels["recovery_probability"] = evidence["recovery_probability"]
     assigned = labels.loc[labels.label_index.ge(0)]
     labels["cluster_size"] = (
         labels.label_index.map(assigned.label_index.value_counts()).fillna(0).astype(int)

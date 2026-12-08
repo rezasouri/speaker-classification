@@ -5,7 +5,7 @@ resolution: 0.5
 prototype: robust
 minimum_core: 2
 assign: true
-strategy: wespeaker
+strategy: weighted_calibrated
 margin: 0.045
 merge: moderate
 merge_multimodel: true
@@ -28,3 +28,5 @@ recovery_minimum_margin: 0.10
 recovery_minimum_speech: 0.25
 embedding_scope: phase3_production
 extraction_config: docs/gates/phase2/frozen_phase1.yaml
+assignment_calibrator: reports/phase2/assignment_calibrator.json
+# primary_model: wespeaker  # optional override; defaults to first model in calibration

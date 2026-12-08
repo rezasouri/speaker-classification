@@ -2,10 +2,10 @@ core_seconds: 2
 core_method: sparse
 neighbors: 75
 resolution: 0.5
-prototype: robust
+prototype: vmf  # vmf, vmf_robust, vmf_weighted, vmf_multiple, or legacy: robust/medoid/weighted/multiple
 minimum_core: 2
 assign: true
-strategy: wespeaker
+strategy: weighted_calibrated
 margin: 0.045
 merge: moderate
 merge_multimodel: true
@@ -15,3 +15,8 @@ discover: true
 seed: 2026
 calibration: reports/phase2/calibration.json
 frozen_from: phase1_original_calibration_and_validation
+assignment_calibrator: reports/phase2/assignment_calibrator.json
+# primary_model: wespeaker  # optional override; defaults to first model in calibration
+# Soft dense/sparse transition
+dense_limit: 2500
+dense_transition_zone: 1000
