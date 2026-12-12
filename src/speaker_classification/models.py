@@ -222,10 +222,21 @@ def extract_one(audio: pd.DataFrame, name: str, config: dict, device: str) -> di
             "augmentation",
         )
     }
+    if "cache_namespace" in config:
+        parameters["cache_namespace"] = config["cache_namespace"]
+    if config.get("vad") == "silero":
+        parameters["silero_callback_revision"] = 1
     if "aggregation" in config:
         parameters["aggregation"] = config["aggregation"]
+    # Include VAD configuration in cache key for reproducibility
+    vad_config = config.get("vad", "none")
+    if vad_config == "silero":
+        import silero_vad
+        parameters["vad_version"] = silero_vad.__version__
+        parameters["vad_onnx"] = True
+
     cache_key = sha256(
-        json.dumps([spec, checkpoint, parameters, 3], sort_keys=True).encode()
+        json.dumps([spec, checkpoint, parameters, 4], sort_keys=True).encode()
     ).hexdigest()[:20]
     folder = Path("embeddings") / config.get("output_scope", "") / name
     storage = Path("cache") / "vectors" / cache_key
@@ -236,20 +247,29 @@ def extract_one(audio: pd.DataFrame, name: str, config: dict, device: str) -> di
     failures = {}
     backend = None
     vad_callback: Callable | None = None
-    if config.get("vad") == "silero":
+    vad_mode = config.get("vad", "none")
+    if vad_mode == "silero":
         from silero_vad import get_speech_timestamps, load_silero_vad
 
-        speech_model = load_silero_vad(onnx=False)
+        # Use ONNX for reproducibility and thread-safety
+        speech_model = load_silero_vad(onnx=True)
 
         def vad(wave):
             return get_speech_timestamps(wave, speech_model, sampling_rate=16000)
+
+        vad_callback = vad
+    elif vad_mode == "energy":
+        # Explicit energy-based VAD (default behavior when trim_silence=True)
+        vad_callback = None
 
     if device == "cuda":
         torch.cuda.reset_peak_memory_stats()
 
     segment_cache = None
     if config.get("cache_segments", False):
-        variant = sha256(json.dumps([parameters, 1], sort_keys=True).encode()).hexdigest()[:20]
+        # Include VAD config in segment cache key
+        vad_config = config.get("vad", "none")
+        variant = sha256(json.dumps([parameters, vad_config, 2], sort_keys=True).encode()).hexdigest()[:20]
         segment_cache = Path("cache/segments") / variant
         segment_cache.mkdir(parents=True, exist_ok=True)
 

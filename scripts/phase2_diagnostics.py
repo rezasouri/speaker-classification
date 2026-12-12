@@ -1,5 +1,6 @@
 """Reproduce the original assignments and isolate full-size graph failure modes."""
 
+import argparse
 import time
 from pathlib import Path
 
@@ -16,7 +17,10 @@ from speaker_classification.clustering import cluster, cosine, graph_edges, leid
 from speaker_classification.evaluation import clustering_metrics
 from speaker_classification.scalability import merge_communities
 
-out = Path("reports/phase2")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--output", type=Path, default=Path("reports/phase2"))
+out = parser.parse_args().output
+out.mkdir(parents=True, exist_ok=True)
 original = pd.read_parquet("reports/descriptive_speaker_labels.parquet")
 truth = pd.read_parquet("metadata/ground_truth.parquet")
 joined = original.merge(truth[["audio_id", "speaker"]], on="audio_id", validate="one_to_one")

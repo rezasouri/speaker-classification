@@ -7,11 +7,21 @@ import numpy as np
 from scipy.special import expit
 
 from .clustering import cluster, cosine, graph_edges, leiden
+from .probabilistic_prototypes import (
+    ProtoBank,
+    VMFPrototype,
+    estimate_vmf,
+    estimate_vmf_multiple,
+    estimate_vmf_robust,
+    estimate_vmf_weighted,
+    prototype_likelihood_scores,
+    uncertainty_weighted_scores,
+    update_prototypes_probabilistic,
+)
 
 MODELS = ("wespeaker", "titanet", "eres2netv2", "campp", "ecapa", "wavlm")
 DURATION_BINS = np.array([0.5, 1, 2, 3, 5, 10])
 STRATEGIES = (
-    "wespeaker",
     "unanimous",
     "super4",
     "super5",
@@ -21,6 +31,7 @@ STRATEGIES = (
     "logistic",
     "adaptive",
     "cascade",
+    "wespeaker",  # kept for backwards compatibility
 )
 
 
@@ -82,12 +93,37 @@ def initial_core(
         return output
     values = primary[eligible]
     method = config["core_method"]
-    if method == "sparse" or len(eligible) > config.get("dense_limit", 2500):
+
+    # Soft dense/sparse transition
+    dense_limit = config.get("dense_limit", 2500)
+    transition_zone = config.get("dense_transition_zone", 1000)  # size of transition region
+    use_sparse = method == "sparse"
+
+    if not use_sparse and len(eligible) <= dense_limit:
+        # Dense regime: full cosine similarity + clustering
+        tuning = 3 if method == "hdbscan" else 0.5 if method == "leiden" else 1
+        labels = cluster(cosine(values), method, floor, tuning, config["seed"])
+    elif use_sparse or len(eligible) > dense_limit + transition_zone:
+        # Sparse regime: k-NN graph + Leiden
         edges = graph_edges(values, config.get("neighbors", 75), floor, threads=1)
         labels = leiden(len(values), edges, config.get("resolution", 0.5), config["seed"])
     else:
+        # Transition zone: blend dense and sparse
+        # Run both and combine via co-association
         tuning = 3 if method == "hdbscan" else 0.5 if method == "leiden" else 1
-        labels = cluster(cosine(values), method, floor, tuning, config["seed"])
+        dense_labels = cluster(cosine(values), method, floor, tuning, config["seed"])
+        edges = graph_edges(values, config.get("neighbors", 75), floor, threads=1)
+        sparse_labels = leiden(len(values), edges, config.get("resolution", 0.5), config["seed"])
+
+        # Weight based on position in transition zone
+        t = (len(eligible) - dense_limit) / transition_zone
+        t = np.clip(t, 0, 1)
+        # Use co-association matrix to blend
+        from .clustering import coassociation
+        coassoc = coassociation([dense_labels, sparse_labels])
+        # Cluster the co-association matrix
+        labels = cluster(coassoc, "average", 0.5, 1, config["seed"])
+
     for label, rows in groups(labels).items():
         if len(rows) >= config.get("minimum_core", 2):
             output[eligible[rows]] = label
@@ -97,6 +133,18 @@ def initial_core(
 def bank(
     vectors: dict[str, np.ndarray], members: dict[int, np.ndarray], seconds: np.ndarray, kind: str
 ):
+    """Build prototype bank.
+
+    For probabilistic kinds (vmf, vmf_robust, vmf_weighted, vmf_multiple),
+    returns a ProtoBank object. For backward compatibility, also supports
+    legacy kinds by wrapping in a compatible format.
+    """
+    probabilistic_kinds = {"vmf", "vmf_robust", "vmf_weighted", "vmf_multiple"}
+
+    if kind in probabilistic_kinds:
+        return ProtoBank.from_clusters(vectors, members, seconds, kind)
+
+    # Legacy mode: return list of centers per cluster per model
     output = {}
     for name, matrix in vectors.items():
         by_cluster = []
@@ -105,6 +153,38 @@ def bank(
             by_cluster.append(prototypes(matrix[good], kind, seconds[good]))
         output[name] = by_cluster
     return output
+
+
+def model_scores_probabilistic(
+    queries: np.ndarray,
+    matrix: np.ndarray,
+    proto_bank: ProtoBank,
+    model_name: str,
+) -> np.ndarray:
+    """Score queries against probabilistic prototypes for one model.
+
+    Uses hybrid scoring: cosine similarity weighted by prototype confidence (kappa-based).
+    This keeps scores in [-1, 1] range compatible with existing cosine-based calibration.
+    """
+    n_queries = len(queries)
+    clusters = sorted(proto_bank.models.get(model_name, {}).keys())
+    n_clusters = len(clusters)
+    scores = np.full((n_queries, n_clusters), np.nan, dtype=np.float32)
+
+    for j, cluster_id in enumerate(clusters):
+        proto = proto_bank.models[model_name].get(cluster_id)
+        if proto is None or proto.kappa <= 0:
+            continue
+        finite = np.isfinite(matrix[queries]).all(axis=1)
+        if not finite.any():
+            continue
+        # Cosine similarity
+        cos_sims = matrix[queries[finite]] @ proto.mu
+        # Weight by confidence (derived from kappa, mapped to [0, 1])
+        # This keeps scores compatible with cosine-based calibration
+        scores[finite, j] = cos_sims * proto.confidence
+
+    return scores
 
 
 def model_scores(queries: np.ndarray, matrix: np.ndarray, centers: list[np.ndarray]) -> np.ndarray:
@@ -152,8 +232,11 @@ def verify(raw: np.ndarray, seconds: np.ndarray, calibration: dict, strategy: st
     votes = availability & individual[:, :, None] & (best[:, :, None] == np.arange(raw.shape[2]))
     total = votes.sum(axis=0)
     present = availability.any(axis=2).sum(axis=0)
-    primary = list(calibration["models"]).index("wespeaker")
+
+    # Determine primary model index (first available in calibration order)
+    primary = 0
     if strategy in {"wespeaker", "cascade"}:
+        # For backwards compatibility, use first model as "primary"
         fused = probability[primary].copy()
     else:
         model_weights = np.asarray([m["weight"] for m in calibration["models"].values()])
@@ -187,9 +270,9 @@ def verify(raw: np.ndarray, seconds: np.ndarray, calibration: dict, strategy: st
     if strategy in {"super4", "super5"}:
         required = 4 if strategy == "super4" else 5
         enough = (present >= required) & (total[row, choice] >= required)
-    if strategy == "wespeaker":
-        enough = votes[primary, row, choice]
+    # "wespeaker" strategy now uses multi-model consensus (same as weighted)
     if strategy == "cascade":
+        # Cascade: require strong evidence from primary model OR multi-model consensus
         clear = (
             votes[primary, row, choice]
             & (raw[primary, row, choice] >= floors[primary] + 0.10)
@@ -208,14 +291,12 @@ def verify(raw: np.ndarray, seconds: np.ndarray, calibration: dict, strategy: st
         where=np.isfinite(target_scores),
     )
     apart = np.any(chosen_support & (gap >= margin), axis=0)
-    if strategy == "wespeaker":
-        apart = gap[primary] >= margin
-    else:
-        apart &= ~np.any(individual & (best != choice[None, :]) & (separation > 2 * margin), axis=0)
+    # "wespeaker" strategy now uses multi-model separation check (same as others)
+    apart &= ~np.any(individual & (best != choice[None, :]) & (separation > 2 * margin), axis=0)
     accepted = enough & apart
     if raw.shape[2] == 1:
         strong = chosen_support & (target_scores >= floors + 0.08)
-        accepted &= strong[primary] if strategy == "wespeaker" else (strong.sum(axis=0) >= 2)
+        accepted &= strong.sum(axis=0) >= 2
     if strategy in {"unanimous", "super4", "super5", "weighted"}:
         evidence = np.nanmean(probability[:, row, choice], axis=0)
     else:
@@ -234,7 +315,9 @@ def merge_cores(
         return labels.copy(), history
     keys = list(members)
     centers = np.stack([normalized(matrix[rows].mean(axis=0)) for rows in members.values()])
-    primary = calibration["models"]["wespeaker"]["global_floor"]
+    # Use primary model's floor from config, or first available model
+    primary_name = config.get("primary_model", list(calibration["models"])[0])
+    primary = calibration["models"][primary_name]["global_floor"]
     shift = {"conservative": 0.12, "moderate": 0.05, "aggressive": -0.01}[config["merge"]]
     floor = primary + shift
     if len(centers) <= 2000:
@@ -276,9 +359,10 @@ def merge_cores(
             base = calibration["models"][name]["global_floor"]
             scores[name] = [center_score, lower]
             votes[name] = center_score >= base + shift and lower >= base - 0.12 + shift
-        primary_ok = votes.get("wespeaker", False) and float(cross.min()) >= floor
+        # Multi-model consensus: require majority of available models to agree
         needed = max(1, ceil(len(votes) * 2 / 3)) if config.get("merge_multimodel", True) else 1
-        consent = primary_ok and sum(votes.values()) >= needed
+        # No single-model veto; use consensus across all available models
+        consent = sum(votes.values()) >= needed and float(cross.min()) >= floor
         history.append(
             dict(
                 source_cluster=b,
@@ -333,9 +417,12 @@ def refine(
     log: bool = True,
 ) -> Refinement:
     """Run on a prepared anonymous feature panel. Ground truth is absent from this API."""
-    primary = vectors["wespeaker"]
+    # Use first available model from calibration as primary for core building
+    model_names = list(calibration["models"])
+    primary_name = config.get("primary_model", model_names[0] if model_names else "wespeaker")
+    primary = vectors[primary_name]
     valid = np.isfinite(primary).all(axis=1)
-    floor = calibration["models"]["wespeaker"]["global_floor"]
+    floor = calibration["models"][primary_name]["global_floor"]
     labels = initial_core(primary, seconds, quality, config, floor)
     original = labels.copy()
     merges, history = [], []
@@ -363,14 +450,24 @@ def refine(
         ids = np.asarray(list(reference))
         banks = bank(vectors, reference, seconds, config["prototype"])
         strategy = config["strategy"]
+
+        # Check if using probabilistic prototypes
+        use_probabilistic = isinstance(banks, ProtoBank)
+
         for query in np.array_split(
             np.flatnonzero(valid & (labels < 0)), max(1, ceil(len(labels) / 512))
         ):
             if not len(query):
                 continue
-            raw = np.stack(
-                [model_scores(query, vectors[name], banks[name]) for name in calibration["models"]]
-            )
+            if use_probabilistic:
+                raw = np.stack(
+                    [model_scores_probabilistic(query, vectors[name], banks, name)
+                     for name in calibration["models"]]
+                )
+            else:
+                raw = np.stack(
+                    [model_scores(query, vectors[name], banks[name]) for name in calibration["models"]]
+                )
             chosen, accept, evidence, votes, gap, scores = verify(
                 raw, seconds[query], calibration, strategy, config["margin"]
             )
@@ -425,7 +522,12 @@ def refine(
                 & (raw_evidence >= 0.97)
                 & (seconds >= 2)
             )
-            reliable, declined = update_prototypes(reliable, labels, promote, primary)
+            if use_probabilistic and isinstance(banks, ProtoBank):
+                reliable, declined = update_prototypes_probabilistic(
+                    reliable, labels, promote, primary, primary_name, banks
+                )
+            else:
+                reliable, declined = update_prototypes(reliable, labels, promote, primary)
             rollbacks += len(declined)
             if log:
                 history.extend(

@@ -199,3 +199,29 @@ def test_production_writes_all_rejected_audio(tmp_path, monkeypatch):
     assert summary["clusters"] == 0
     assert set(labels.status) == {"INVALID_AUDIO", "INSUFFICIENT_SPEECH"}
     assert labels.predicted_speaker_id.eq("UNKNOWN").all()
+
+
+def test_silero_selected_callback_can_reject_energy_active_wave(tmp_path, monkeypatch):
+    import silero_vad
+
+    from speaker_classification import models
+
+    root = tmp_path / "input"
+    root.mkdir()
+    sf.write(root / "tone.wav", 0.1 * np.sin(np.arange(32000) / 9), 16000)
+    audio = manifest(root, 0.6)
+    monkeypatch.chdir(tmp_path)
+    checkpoint = Path("checkpoint.pt")
+    checkpoint.write_bytes(b"fixture")
+    monkeypatch.setitem(models.WEIGHTS, "ecapa", checkpoint)
+    calls = []
+    monkeypatch.setattr(silero_vad, "load_silero_vad", lambda **kwargs: object())
+
+    def reject(wave, model, sampling_rate):
+        calls.append(sampling_rate)
+        return []
+
+    monkeypatch.setattr(silero_vad, "get_speech_timestamps", reject)
+    settings = dict(vad="silero", minimum_seconds=0.6, segment_seconds=2, segments=1, batch_size=1)
+    assert models.extract_one(audio, "ecapa", settings, "cpu")["count"] == 0
+    assert calls == [16000]

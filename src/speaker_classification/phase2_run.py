@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from .assignment_calibration import AssignmentCalibrator
 from .audio import manifest
 from .benchmark import load_vectors, save_json
 from .diagnostics import speaker_jackknife
@@ -120,6 +121,8 @@ def predict(
     output: Path,
     *,
     history=True,
+    assignment_calibrator: AssignmentCalibrator | None = None,
+    assignment_calibrator_path: Path | str | None = None,
 ):
     """Export anonymous assignments. File paths and labels are outside refinement."""
     start = time.monotonic()
@@ -154,8 +157,46 @@ def predict(
     ]
     output_frame["model_support"] = result.support
     output_frame["pair_verification_evidence"] = result.raw_evidence
-    output_frame["assignment_probability"] = np.nan
-    core_cohesion = np.full(len(audio), np.nan)
+
+    # Compute assignment probabilities if calibrator is available
+    calibrator = assignment_calibrator
+    if calibrator is None and assignment_calibrator_path is not None:
+        calibrator = AssignmentCalibrator.load(Path(assignment_calibrator_path))
+
+    if calibrator is not None and calibrator.fitted:
+        # Build evidence dataframe for calibration
+        evidence_df = pd.DataFrame({
+            "evidence": output_frame["pair_verification_evidence"].fillna(0.0),
+            "support": output_frame["model_support"].fillna(0).astype(int),
+            "cluster_size": 0,  # Will be filled after cluster_size computation
+            "speech_duration": output_frame["speech_duration"].fillna(0.0),
+            "cohesion": 0.0,  # Will be filled after core_cohesion computation
+        })
+        # We need cluster_size and cohesion first, compute them
+        core_cohesion = np.full(len(audio), np.nan)
+        for indices in assignments.values():
+            vector = matrices["wespeaker"][indices]
+            core_cohesion[indices] = vector @ normalized(vector.mean(axis=0))
+        output_frame["cluster_cohesion_cosine"] = core_cohesion
+        output_frame["cluster_size"] = (
+            output_frame.predicted_speaker_id.map(sizes).fillna(0).astype(int)
+        )
+        # Now update evidence_df with actual values
+        evidence_df["cluster_size"] = output_frame["cluster_size"]
+        evidence_df["cohesion"] = output_frame["cluster_cohesion_cosine"]
+        # Predict probabilities
+        probs = calibrator.predict_proba(evidence_df)
+        output_frame["assignment_probability"] = probs
+    else:
+        output_frame["assignment_probability"] = np.nan
+        core_cohesion = np.full(len(audio), np.nan)
+        for indices in assignments.values():
+            vector = matrices["wespeaker"][indices]
+            core_cohesion[indices] = vector @ normalized(vector.mean(axis=0))
+        output_frame["cluster_cohesion_cosine"] = core_cohesion
+        output_frame["cluster_size"] = (
+            output_frame.predicted_speaker_id.map(sizes).fillna(0).astype(int)
+        )
     for indices in assignments.values():
         vector = matrices["wespeaker"][indices]
         core_cohesion[indices] = vector @ normalized(vector.mean(axis=0))
@@ -379,22 +420,26 @@ def run_full(config: Path, output=OUT, *, require_full=True):
         raise RuntimeError(
             "At least three full-model caches are required. See model_availability.csv."
         )
-    predictions, stats = predict(audio, sources, settings, calibration, output)
+    calibrator_path = Path(settings.get("assignment_calibrator", "")) if settings.get("assignment_calibrator") else None
+    predictions, stats = predict(audio, sources, settings, calibration, output, assignment_calibrator_path=calibrator_path)
     comparison = evaluate_full(predictions, output)
     if output == OUT:
         confidence_study(settings, calibration)
     print(json.dumps({"summary": stats, "comparison": comparison}, indent=2), flush=True)
 
 
-def run_unlabeled(root: Path, config: Path, output: Path, device: str):
+def run_unlabeled(root: Path, config: Path, output: Path, device: str, *, audio=None, scope=None):
     from .pipeline import extract
 
     settings = yaml.safe_load(config.read_text())
     calibration = json.loads(Path(settings["calibration"]).read_text())
-    phase1 = yaml.safe_load(Path("experiments/frozen.yaml").read_text())
-    audio = manifest(root, phase1["extraction"]["minimum_seconds"])
+    phase1 = yaml.safe_load(
+        Path(settings.get("extraction_config", "experiments/frozen.yaml")).read_text()
+    )
+    if audio is None:
+        audio = manifest(root, phase1["extraction"]["minimum_seconds"])
     output.mkdir(parents=True, exist_ok=True)
-    scope = "phase2_production"
+    scope = scope or settings.get("embedding_scope", "phase2_production")
     extractor = {**phase1["extraction"], "output_scope": scope, "wespeaker_runtime": "torch"}
     sources = {}
     if audio.exclusion_reason.eq("").any():
@@ -415,4 +460,5 @@ def run_unlabeled(root: Path, config: Path, output: Path, device: str):
             from .models import SPECS
 
             sources[name] = {"unavailable-placeholder": np.zeros(SPECS[name][2])}
-    predict(audio, sources, settings, calibration, output)
+    calibrator_path = Path(settings.get("assignment_calibrator", "")) if settings.get("assignment_calibrator") else None
+    predict(audio, sources, settings, calibration, output, assignment_calibrator_path=calibrator_path)
