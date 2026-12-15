@@ -34,7 +34,7 @@ uv run --locked speaker-classification robustness --config configs/benchmark.yam
 uv run --locked speaker-classification report
 ```
 
-The audit derives labels from the first directory level. A seeded subset of up to 120 unique-content recordings per speaker is used for model comparison. Production uses a frozen validation configuration and accepts flat or nested unlabeled directories.
+The audit derives labels from the first directory level. A seeded subset of up to 120 unique-content recordings per speaker is used for model comparison. Production accepts flat or nested unlabeled directories. The default blind_merged method combines CAM++, ERes2NetV2, TitaNet and WeSpeaker, estimates a similarity cutoff from sampled pairs, clusters a reciprocal neighbor graph and merges similar centroids. It requires no local labels or calibration files. Groups need at least five recordings to seed a centroid.
 
 ```bash
 uv run --locked speaker-classification cluster \
@@ -43,7 +43,7 @@ uv run --locked speaker-classification cluster \
   --device auto
 ```
 
-Outputs include per-recording CSV and Parquet labels, cluster summaries, and an uncertainty listing. Set `acceptance_threshold` in the production configuration to change the cohesion score cutoff. The content-addressed, atomic vector cache allows interrupted extraction to resume by repeating the command. Benchmark, production, robustness and descriptive vector collections have separate output paths and share the content cache. Model adapters execute sequentially.
+Outputs include per-recording CSV and Parquet labels, cluster summaries, and an uncertainty listing. For the previous calibrated workflow, set `method: frozen` and provide the benchmark-generated `experiments/frozen.yaml`. Only this workflow uses `acceptance_threshold`. The content-addressed, atomic vector cache allows interrupted extraction to resume by repeating the command. Benchmark, production, robustness and descriptive vector collections have separate output paths and share the content cache. Model adapters execute sequentially.
 
 ## Metrics
 

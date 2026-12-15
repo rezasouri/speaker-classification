@@ -1,3 +1,4 @@
+method: blind_merged
 frozen: experiments/frozen.yaml
 segment_seconds: 5
 segments: 2

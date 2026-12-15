@@ -6,6 +6,7 @@ import time
 from collections import Counter
 from itertools import product
 from pathlib import Path
+from tempfile import mkdtemp
 
 import numpy as np
 import pandas as pd
@@ -87,11 +88,27 @@ def evaluate(config: dict) -> None:
     pd.DataFrame(tested).to_csv("reports/heldout_individual_ensemble.csv", index=False)
 
     similarity = get_similarity(sims, candidate, calibration)
-    labels = run_candidate(similarity, candidate, config["seed"])
-    scores = confidence(similarity, labels, candidate["threshold"])
-    labels[scores < frozen["acceptance_threshold"]] = -1
+    threshold = frozen["acceptance_threshold"]
+    truth = test.speaker.to_numpy()
+    embedded = good.to_numpy()
+    raw_labels = run_candidate(similarity, candidate, config["seed"])
+    scores = confidence(similarity, raw_labels, candidate["threshold"])
+    labels = np.where(np.isfinite(scores) & (scores >= threshold), raw_labels, -1)
     all_labels = np.full(len(test), -1, dtype=int)
-    all_labels[good] = labels
+    all_labels[embedded] = labels
+
+    def refit(keep: np.ndarray) -> np.ndarray:
+        retained = keep[embedded]
+        predictions = np.full(keep.sum(), -1, dtype=int)
+        if retained.any():
+            subset = similarity[np.ix_(retained, retained)]
+            clusters = run_candidate(subset, candidate, config["seed"])
+            support = confidence(subset, clusters, candidate["threshold"])
+            predictions[embedded[keep]] = np.where(
+                np.isfinite(support) & (support >= threshold), clusters, -1
+            )
+        return predictions
+
     accepted = all_labels >= 0
     metrics = clustering_metrics(test.speaker.to_numpy(), all_labels)
     save_json(
@@ -102,15 +119,19 @@ def evaluate(config: dict) -> None:
             "accepted_only": clustering_metrics(
                 test.speaker.to_numpy()[accepted], all_labels[accepted]
             ),
-            "confidence_intervals": speaker_jackknife(test.speaker.to_numpy(), all_labels),
+            "confidence_intervals": speaker_jackknife(
+                truth, all_labels, refit=refit, max_groups=20, seed=config["seed"]
+            ),
             "test_recordings": len(test),
             "embedding_failures": int((~good).sum()),
             "test_speakers_with_embeddings": int(kept.speaker.nunique()),
         },
     )
-    risk_coverage(labels, scores, kept.speaker.to_numpy()).to_csv(
-        "reports/test_risk_coverage.csv", index=False
-    )
+    all_raw_labels = np.full(len(test), -1, dtype=int)
+    all_raw_labels[embedded] = raw_labels
+    all_scores = np.full(len(test), np.nan)
+    all_scores[embedded] = scores
+    risk = risk_coverage(all_raw_labels, all_scores, truth, operating_threshold=threshold)
     test = test.assign(predicted_cluster=all_labels, confidence=np.nan)
     test.loc[good, "confidence"] = scores
     test.to_parquet("reports/test_assignments.parquet", index=False)
@@ -137,13 +158,21 @@ def evaluate(config: dict) -> None:
     save_json(
         "reports/sparse_test_metrics.json", clustering_metrics(test.speaker.to_numpy(), sparse_all)
     )
-    merge_split_details(test.speaker.to_numpy(), all_labels)
-    plot_model = candidate["model"] if candidate["model"] != "ensemble" else models[0]
+    diagnostics_dir = Path(mkdtemp(prefix="heldout-", dir="reports"))
+    LOG.info("Held-out diagnostics directory: %s", diagnostics_dir)
+    risk.to_csv(diagnostics_dir / "test_risk_coverage.csv", index=False)
+    merge_split_details(truth, all_labels, location=diagnostics_dir)
+    distances = np.maximum(0, 1 - similarity)
+    np.fill_diagonal(distances, 0)
     heldout_figures(
-        kept.speaker.to_numpy(),
-        labels,
-        np.stack([available[plot_model][identifier] for identifier in kept.audio_id]),
+        truth,
+        all_labels,
+        distances,
         config["seed"],
+        risk=risk,
+        location=diagnostics_dir,
+        embedding_truth=kept.speaker.to_numpy(),
+        precomputed=True,
     )
     unknown_counts(config, frozen, available, kept)
 
@@ -192,55 +221,76 @@ def unknown_counts(config: dict, frozen: dict, vectors: dict, heldout: pd.DataFr
 
 def production(root: Path, config: dict, device: str, *, descriptive: bool = False) -> dict:
     start = time.monotonic()
-    frozen = yaml.safe_load(Path(config["frozen"]).read_text())
-    candidate = frozen["selection"]
+    blind = not descriptive and config.get("method") == "blind_merged"
+    if blind:
+        from .blind import MODELS, cluster_fused, fused_vectors, print_summary
+
+        requested = list(MODELS)
+    else:
+        frozen = yaml.safe_load(Path(config["frozen"]).read_text())
+        candidate = frozen["selection"]
+        requested = frozen["models"] if candidate["model"] == "ensemble" else [candidate["model"]]
     audio = (
         pd.read_parquet("metadata/audio_manifest.parquet")
         if descriptive
         else manifest(root, config["minimum_seconds"])
     )
     scope = "descriptive" if descriptive else "production"
-    merged = {**config, **frozen["extraction"], "output_scope": scope}
-    requested = frozen["models"] if candidate["model"] == "ensemble" else [candidate["model"]]
+    if blind:
+        scope = "blind_production"
+        merged = {**config, "output_scope": scope, "wespeaker_runtime": "torch"}
+    else:
+        merged = {**config, **frozen["extraction"], "output_scope": scope}
     status_file = (
         "reports/descriptive_extraction.csv" if descriptive else "reports/production_extraction.csv"
     )
     vectors = {}
+    extracted = []
     if audio.exclusion_reason.eq("").any():
         completed = extract(audio, requested, merged, device, status_file)
         if set(completed) != set(requested):
             raise RuntimeError("A frozen model failed. See extraction report")
-        vectors = {name: load_vectors(name, scope) for name in requested}
-    identifiers = np.asarray(
-        sorted(set.intersection(*(set(index) for index in vectors.values()))) if vectors else [],
-        dtype=str,
-    )
-    agreement = np.zeros(len(identifiers), dtype=int)
-    if len(identifiers) > config["dense_limit"]:
-        labels, scores, agreement, algorithm = sparse_labels(vectors, identifiers, frozen, config)
-    elif len(identifiers):
-        sims = matrices(vectors, identifiers)
-        sim = get_similarity(sims, candidate, frozen["calibration"])
-        labels = run_candidate(sim, candidate, config["seed"])
-        scores = confidence(sim, labels, candidate["threshold"])
-        algorithm = candidate["algorithm"]
-        for label in np.unique(labels[labels >= 0]):
-            members = np.flatnonzero(labels == label)
-            if len(members) < 2:
-                continue
-            for name, matrix in sims.items():
-                sub = matrix[np.ix_(members, members)].copy()
-                np.fill_diagonal(sub, -np.inf)
-                agreement[members] += sub.max(axis=1) >= frozen["calibration"]["thresholds"][name]
+        extracted = completed
+    if blind:
+        identifiers, matrix = (
+            fused_vectors(audio, Path("embeddings") / scope)
+            if extracted else (np.array([], dtype=str), np.empty((0, 0)))
+        )
+        labels, scores, floor = cluster_fused(matrix, config["seed"])
+        algorithm = "blind_merged"
+        print_summary(labels, len(audio))
     else:
-        labels, scores, algorithm = np.array([], dtype=int), np.array([]), "empty"
+        vectors = {name: load_vectors(name, scope) for name in extracted}
+        identifiers = np.asarray(
+            sorted(set.intersection(*(set(index) for index in vectors.values()))) if vectors else [],
+            dtype=str,
+        )
+        agreement = np.zeros(len(identifiers), dtype=int)
+        if len(identifiers) > config["dense_limit"]:
+            labels, scores, agreement, algorithm = sparse_labels(vectors, identifiers, frozen, config)
+        elif len(identifiers):
+            sims = matrices(vectors, identifiers)
+            sim = get_similarity(sims, candidate, frozen["calibration"])
+            labels = run_candidate(sim, candidate, config["seed"])
+            scores = confidence(sim, labels, candidate["threshold"])
+            algorithm = candidate["algorithm"]
+            for label in np.unique(labels[labels >= 0]):
+                members = np.flatnonzero(labels == label)
+                if len(members) < 2:
+                    continue
+                for name, matrix in sims.items():
+                    sub = matrix[np.ix_(members, members)].copy()
+                    np.fill_diagonal(sub, -np.inf)
+                    agreement[members] += sub.max(axis=1) >= frozen["calibration"]["thresholds"][name]
+        else:
+            labels, scores, algorithm = np.array([], dtype=int), np.array([]), "empty"
     output = audio[
         ["audio_id", "audio_path", "duration", "speech_duration", "quality_flags"]
     ].copy()
     output["status"] = audio.exclusion_reason.replace("", "OUTLIER")
     failures = [
         json.loads((Path("embeddings") / scope / name / "failures.json").read_text())
-        for name in vectors
+        for name in extracted
     ]
     insufficient = {
         identifier
@@ -249,6 +299,8 @@ def production(root: Path, config: dict, device: str, *, descriptive: bool = Fal
         if reason == "INSUFFICIENT_SPEECH"
     }
     output.loc[output.audio_id.isin(insufficient), "status"] = "INSUFFICIENT_SPEECH"
+    if blind:
+        output.loc[output.status.eq("OUTLIER"), "status"] = "MISSING_VECTOR"
     output["predicted_speaker_id"] = "UNKNOWN"
     output["confidence_score"] = np.nan
     output["confidence_type"] = "unavailable"
@@ -256,10 +308,13 @@ def production(root: Path, config: dict, device: str, *, descriptive: bool = Fal
     output["supporting_models"] = 0
     output["cluster_size"] = 0
     numeric = {}
-    if len(identifiers):
+    if blind:
+        labels = np.where(labels < 0, -2, labels)
+    elif len(identifiers):
         labels = np.where(
             scores >= config.get("acceptance_threshold", frozen["acceptance_threshold"]), labels, -2
         )
+    if len(identifiers):
         offsets = {key: i for i, key in enumerate(identifiers)}
         ordered = dict.fromkeys(labels[labels >= 0])
         cluster_ids = {label: f"SPK_{i + 1:04d}" for i, label in enumerate(ordered)}
@@ -284,11 +339,13 @@ def production(root: Path, config: dict, device: str, *, descriptive: bool = Fal
                 status,
                 cluster_ids.get(label, "UNKNOWN"),
                 scores[i],
-                "heuristic_cohesion_margin",
-                f"{agreement[i]}/{len(requested)}",
-                agreement[i],
+                "centroid_cosine" if blind else "heuristic_cohesion_margin",
+                "unavailable" if blind else f"{agreement[i]}/{len(requested)}",
+                0 if blind else agreement[i],
                 sizes[label],
             ]
+    if blind:
+        output["supporting_models"] = pd.NA
     prefix = "descriptive_" if descriptive else ""
     output.to_csv(f"reports/{prefix}speaker_labels.csv", index=False)
     output.to_parquet(f"reports/{prefix}speaker_labels.parquet", index=False)
@@ -309,6 +366,8 @@ def production(root: Path, config: dict, device: str, *, descriptive: bool = Fal
         "clusters": groups.ngroups,
         "seconds": time.monotonic() - start,
     }
+    if blind:
+        summary["similarity_threshold"] = floor
     if descriptive:
         truth = pd.read_parquet("metadata/ground_truth.parquet").dropna(subset=["speaker"])
         predictions = np.asarray([numeric.get(identifier, -1) for identifier in truth.audio_id])

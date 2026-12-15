@@ -116,19 +116,33 @@ def get_similarity(matrices: dict, candidate: dict, calibration: dict) -> np.nda
     return similarity
 
 
-def risk_coverage(labels: np.ndarray, scores: np.ndarray, speakers: np.ndarray) -> pd.DataFrame:
+def risk_coverage(
+    labels: np.ndarray,
+    scores: np.ndarray,
+    speakers: np.ndarray,
+    *,
+    operating_threshold: float | None = None,
+) -> pd.DataFrame:
     records = []
-    for threshold in np.r_[0, np.quantile(scores, np.linspace(0, 0.95, 20))]:
-        chosen = np.where(scores >= threshold, labels, -1)
+    eligible = (labels >= 0) & np.isfinite(scores)
+    finite_scores = scores[eligible]
+    thresholds = [0.0]
+    if finite_scores.size:
+        thresholds.extend(np.quantile(finite_scores, np.linspace(0, 1, 21)))
+        thresholds.append(np.nextafter(finite_scores.max(), np.inf))
+    if operating_threshold is not None:
+        thresholds.append(operating_threshold)
+    for threshold in np.unique(thresholds):
+        chosen = np.where(eligible & (scores >= threshold), labels, -1)
         support = chosen >= 0
         all_metrics = clustering_metrics(speakers, chosen)
         accepted = clustering_metrics(speakers[support], chosen[support])
         records.append(
             {
                 "threshold": float(threshold),
-                "coverage": all_metrics["coverage"],
+                "coverage": all_metrics.get("coverage", np.nan),
                 "false_merge_rate": accepted.get("false_merge_rate"),
-                "all_bcubed_f1": all_metrics["bcubed_f1"],
+                "all_bcubed_f1": all_metrics.get("bcubed_f1", np.nan),
             }
         )
     return pd.DataFrame(records).drop_duplicates()

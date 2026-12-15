@@ -21,7 +21,9 @@ def harmonic(precision: float, recall: float) -> float:
     return float(2 * precision * recall / (precision + recall)) if precision + recall else 0.0
 
 
-def clustering_metrics(truth: np.ndarray, predicted: np.ndarray) -> dict:
+def clustering_metrics(
+    truth: np.ndarray, predicted: np.ndarray, *, basic: bool = False
+) -> dict:
     if not len(truth):
         return {}
     accepted = predicted >= 0
@@ -39,11 +41,7 @@ def clustering_metrics(truth: np.ndarray, predicted: np.ndarray) -> dict:
     point_p = np.sum(table**2 / cols, axis=1) / rows
     point_r = np.sum(table**2 / rows[:, None], axis=1) / rows
     bp, br = np.average(point_p, weights=rows), np.average(point_r, weights=rows)
-    h, c, v = homogeneity_completeness_v_measure(truth, effective)
-    matching = linear_sum_assignment(table, maximize=True)
-    estimated = int(np.unique(predicted[accepted]).size)
-    true = len(rows)
-    return {
+    metrics = {
         "pairwise_precision": precision,
         "pairwise_recall": recall,
         "pairwise_f1": harmonic(precision, recall),
@@ -52,6 +50,19 @@ def clustering_metrics(truth: np.ndarray, predicted: np.ndarray) -> dict:
         "bcubed_f1": harmonic(bp, br),
         "speaker_balanced_bcubed_f1": harmonic(point_p.mean(), point_r.mean()),
         "ari": float(adjusted_rand_score(truth, effective)),
+        "false_merge_rate": 1 - precision if assigned else None,
+        "false_split_rate": 1 - recall,
+        "coverage": float(accepted.mean()),
+        "rejection_rate": float((~accepted).mean()),
+    }
+    if basic:
+        return metrics
+    h, c, v = homogeneity_completeness_v_measure(truth, effective)
+    matching = linear_sum_assignment(table, maximize=True)
+    estimated = int(np.unique(predicted[accepted]).size)
+    true = len(rows)
+    return {
+        **metrics,
         "ami": float(adjusted_mutual_info_score(truth, effective)),
         "nmi": float(normalized_mutual_info_score(truth, effective)),
         "homogeneity": float(h),
@@ -64,10 +75,6 @@ def clustering_metrics(truth: np.ndarray, predicted: np.ndarray) -> dict:
         "estimated_speakers": estimated,
         "count_error": abs(true - estimated),
         "relative_count_error": abs(true - estimated) / true,
-        "false_merge_rate": 1 - precision,
-        "false_split_rate": 1 - recall,
-        "coverage": float(accepted.mean()),
-        "rejection_rate": float((~accepted).mean()),
     }
 
 
