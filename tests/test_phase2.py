@@ -137,7 +137,17 @@ def test_phase2_real_cached_audio_without_label_inputs():
     if not (config_path.exists() and panel_path.exists()):
         pytest.skip("local audited real-data cache is unavailable")
     config = yaml.safe_load(config_path.read_text())
-    calibration = json.loads(Path(config["calibration"]).read_text())
+    calibration_path = Path(config["calibration"])
+    if not calibration_path.is_file() or not Path("metadata/audio_manifest.parquet").is_file():
+        pytest.skip("local Phase 2 calibration or audio manifest unavailable")
+    calibration = json.loads(calibration_path.read_text())
+    missing = [
+        name
+        for name in calibration["models"]
+        if not (Path("embeddings") / name / "vectors.npz").is_file()
+    ]
+    if missing:
+        pytest.skip(f"Phase 2 embedding archives unavailable: {missing}")
     truth = pd.read_parquet(panel_path).groupby("speaker", group_keys=False).head(30)
     features = truth[["audio_id"]].merge(
         pd.read_parquet("metadata/audio_manifest.parquet")[["audio_id", "speech_duration"]],

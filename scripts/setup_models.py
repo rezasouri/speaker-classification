@@ -1,5 +1,8 @@
 """Fetch the official artifacts used by the local adapters."""
 
+import argparse
+import hashlib
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -7,16 +10,31 @@ from pathlib import Path
 from speaker_classification.models import SPECS, THREED_COMMIT, WEIGHTS
 
 
-def fetch(url: str, target: Path) -> None:
-    if target.is_file() and target.stat().st_size:
+def matches(path: Path, expected: str | None) -> bool:
+    if not path.is_file() or not path.stat().st_size:
+        return False
+    if not expected:
+        return True
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest() == expected
+
+
+def fetch(url: str, target: Path, expected: str | None = None) -> None:
+    if matches(target, expected):
         return
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(target.suffix + ".partial")
     subprocess.run(["curl", "-fLsS", "--retry", "3", url, "-o", str(temporary)], check=True)
+    if not matches(temporary, expected):
+        raise ValueError(f"Invalid download for {target}, check model revision and SHA-256")
     temporary.replace(target)
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--production", action="store_true")
+    production = parser.parse_args().production
+    hashes = json.loads(Path("configs/model_checksums.json").read_text())
     repository = Path("models/3d-speaker")
     if not repository.exists():
         subprocess.run(
@@ -27,6 +45,8 @@ def main() -> None:
         ["git", "-C", str(repository), "checkout", "--detach", THREED_COMMIT], check=True
     )
     for name in ("ecapa", "campp", "eres2netv2", "wavlm", "titanet", "wespeaker"):
+        if production and name not in ("campp", "eres2netv2", "titanet"):
+            continue
         model, revision, _ = SPECS[name]
         target = WEIGHTS[name]
         if name in {"campp", "eres2netv2"}:
@@ -34,7 +54,11 @@ def main() -> None:
                 "campp": "campplus_voxceleb.bin",
                 "eres2netv2": "pretrained_eres2netv2.ckpt",
             }[name]
-            fetch(f"https://www.modelscope.cn/models/{model}/resolve/{revision}/{filename}", target)
+            fetch(
+                f"https://www.modelscope.cn/models/{model}/resolve/{revision}/{filename}",
+                target,
+                hashes[name],
+            )
         else:
             filenames = {
                 "ecapa": [
@@ -56,6 +80,7 @@ def main() -> None:
                 fetch(
                     f"https://huggingface.co/{model}/resolve/{tag}/{filename}?download=true",
                     destination,
+                    hashes[name] if name == "titanet" else None,
                 )
     from speaker_classification.wespeaker_torch import CHECKPOINT, SOURCE_REVISION
 
@@ -69,7 +94,9 @@ def main() -> None:
     )
     model, revision, _ = SPECS["wespeaker"]
     fetch(
-        f"https://huggingface.co/{model}/resolve/{revision}/avg_model.pt?download=true", CHECKPOINT
+        f"https://huggingface.co/{model}/resolve/{revision}/avg_model.pt?download=true",
+        CHECKPOINT,
+        hashes["wespeaker"],
     )
     worker = Path("models/nemo-worker").resolve()
     worker.mkdir(exist_ok=True)
@@ -78,7 +105,10 @@ def main() -> None:
     subprocess.run(
         ["uv", "sync", "--locked", "--project", str(worker)],
         check=True,
-        env={**os.environ, "UV_CACHE_DIR": str(Path(".uv-cache").resolve())},
+        env={
+            **os.environ,
+            "UV_CACHE_DIR": os.environ.get("UV_CACHE_DIR", str(Path(".uv-cache").resolve())),
+        },
     )
 
 

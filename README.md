@@ -2,6 +2,18 @@
 
 Local, unknown-K grouping of recordings by voice. Discovered IDs are anonymous and scoped to the input collection. The dataset is opened for reading. Generated files live under this project.
 
+## Customer release 1.0.0
+
+See the [Persian installation and usage guide](docs/CUSTOMER_FA.md). Run from the extracted directory on Linux x86_64.
+
+```bash
+./install.sh
+./run.sh --check --dataset /path/to/audio --output /path/to/results
+./run.sh --dataset /path/to/audio --output /path/to/results --resume
+```
+
+Build the customer-only archive and SHA-256 file with `python3.12 scripts/package_release.py`. Use the full repository for the development workflows below.
+
 ## Set up
 
 Run these commands from the project directory. Python 3.12, Git, curl, FFmpeg and uv are required. The locked Linux x86-64 environment uses CUDA 12.8 wheels and also works with `--device cpu`.
