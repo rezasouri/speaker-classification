@@ -41,6 +41,9 @@ def main() -> None:
         if command == "cluster":
             from .blind import MODELS
 
+            sub.add_argument(
+                "--output", type=Path, help="Parent directory for a new run (default: reports)"
+            )
             caching = sub.add_mutually_exclusive_group()
             caching.add_argument(
                 "--no-cache", action="store_true", help="Run with temporary intermediates only"
@@ -73,6 +76,8 @@ def main() -> None:
         Path(folder).mkdir(exist_ok=True)
     config = yaml.safe_load(args.config.read_text())
     if args.command == "cluster":
+        if args.output is not None:
+            config["output"] = args.output
         if args.batch_size != "auto":
             if not args.batch_size.isdecimal() or int(args.batch_size) < 1:
                 parser.error("--batch-size must be auto or a positive integer")
@@ -139,7 +144,15 @@ def main() -> None:
 
         if args.command == "cluster" and args.dataset is None:
             parser.error("cluster requires --dataset")
-        print(production(root, config, device, descriptive=args.command == "describe"))
+        try:
+            summary = production(root, config, device, descriptive=args.command == "describe")
+        except (RuntimeError, ValueError, OSError) as error:
+            parser.exit(1, f"Clustering failed: {error}\n")
+        print(summary)
+        if summary.get("output"):
+            print(f"Report: {summary['output']}/report.html")
+        if summary.get("copy_errors"):
+            parser.exit(1, "Some audio files could not be copied. See speaker_labels.csv.\n")
     elif args.command == "robustness":
         from .pipeline import robustness
 

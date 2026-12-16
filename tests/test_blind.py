@@ -55,6 +55,9 @@ def test_single_model_cli(tmp_path, monkeypatch):
         }
     )
 
+    for name in ids:
+        Path(name).write_bytes(b"sample")
+
     def extract(rows, names, settings, device, status):
         assert names == ["wespeaker"]
         folder = Path("embeddings") / settings["output_scope"] / names[0]
@@ -78,6 +81,8 @@ def test_single_model_cli(tmp_path, monkeypatch):
             ".",
             "--config",
             str(config),
+            "--output",
+            "results",
             "--model",
             "wespeaker",
             "--device",
@@ -85,6 +90,9 @@ def test_single_model_cli(tmp_path, monkeypatch):
         ],
     )
     cli.main()
-    summary = json.loads(Path("reports/clustering_summary.json").read_text())
+    run = next(Path("results").glob("run-*"))
+    assert (run / "report.html").is_file()
+    assert len(list(run.glob("SPK_*/*"))) == len(ids)
+    summary = json.loads((run / "clustering_summary.json").read_text())
     assert summary["models"] == ["wespeaker"]
     assert summary["clusters"] == 2

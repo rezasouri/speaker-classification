@@ -10,9 +10,10 @@ import torch
 
 
 class TitaNet:
-    def __init__(self, path: Path, device: str):
+    def __init__(self, path: Path, device: str, log_dir: Path = Path("reports")):
         python = Path("models/nemo-worker/.venv/bin/python")
-        with Path("reports/titanet-worker.log").open("ab") as log:
+        self.log_path = log_dir / "titanet-worker.log"
+        with self.log_path.open("ab") as log:
             self.process = subprocess.Popen(
                 [str(python), "-u", "scripts/titanet_worker.py", str(path.resolve()), device],
                 stdin=subprocess.PIPE,
@@ -22,7 +23,7 @@ class TitaNet:
         assert self.process.stdout is not None
         if self.process.stdout.read(1) != b"R":
             self.close()
-            raise RuntimeError("NeMo failed to initialize. See reports/titanet-worker.log")
+            raise RuntimeError(f"NeMo failed to initialize. See {self.log_path}")
 
     def __call__(self, waves: torch.Tensor) -> torch.Tensor:
         stdin, stdout = self.process.stdin, self.process.stdout
@@ -34,7 +35,7 @@ class TitaNet:
         stdin.flush()
         header = stdout.read(8)
         if len(header) != 8:
-            raise RuntimeError("NeMo worker exited. See reports/titanet-worker.log")
+            raise RuntimeError(f"NeMo worker exited. See {self.log_path}")
         payload = stdout.read(struct.unpack("<Q", header)[0])
         if payload.startswith(b"OOM"):
             raise torch.cuda.OutOfMemoryError(payload.decode())
@@ -56,5 +57,5 @@ class TitaNet:
             self.close()
 
 
-def load_titanet(path: Path, device: str) -> TitaNet:
-    return TitaNet(path, device)
+def load_titanet(path: Path, device: str, log_dir: Path = Path("reports")) -> TitaNet:
+    return TitaNet(path, device, log_dir)

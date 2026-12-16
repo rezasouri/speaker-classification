@@ -43,7 +43,9 @@ uv run --locked speaker-classification cluster \
   --device auto
 ```
 
-For a single embedding per recording, add `--model wespeaker` to the cluster command. Choices are `wespeaker`, `campp`, `eres2netv2`, `titanet` and `all` (default). Single-model mode extracts only that model and uses its normalized vectors and automatic cosine threshold. All modes write to the same report filenames.
+For a single embedding per recording, add `--model wespeaker` to the cluster command. Choices are `wespeaker`, `campp`, `eres2netv2`, `titanet` and `all` (default). Single-model mode extracts only that model and uses its normalized vectors and automatic cosine threshold. Use `--output /path/to/results` to choose a parent directory (default `reports`). Every cluster invocation creates a separate `run-<date>-<time>-<id>` directory and prints its path. Open `report.html` locally for the Persian summary. Each speaker has an `SPK_0001`-style folder. The `UNKNOWN` folder includes uncertain, unreadable and insufficient-speech files. Audio is copied, so allow space for a second copy of the input per run. Duplicate filenames get unique names. Use `export_path` in the labels table to locate each copy. Generated runs are skipped when scanning a parent dataset.
+
+If a required model fails, check `error.json`, `production_extraction.csv` and the TitaNet log when applicable. File-level errors appear in `status` and `detail`. A partial copy returns a nonzero exit code and records `copy_error`. The JSON summary includes the embedding archive path when retained.
 
 Outputs include per-recording CSV and Parquet labels, cluster summaries, and an uncertainty listing. For the previous calibrated workflow, set `method: frozen` and provide the benchmark-generated `experiments/frozen.yaml`. Only this workflow uses `acceptance_threshold`. The content-addressed, atomic vector cache allows interrupted extraction to resume by repeating the command. Benchmark, production, robustness and descriptive vector collections have separate output paths and share the content cache. Model adapters execute sequentially.
 

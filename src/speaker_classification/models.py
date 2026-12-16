@@ -59,7 +59,7 @@ def unit(array: np.ndarray) -> np.ndarray:
 
 
 def adapter(
-    name: str, device: str, *, runtime: str = "default"
+    name: str, device: str, *, runtime: str = "default", log_dir: Path = Path("reports")
 ) -> Callable[[torch.Tensor], torch.Tensor]:
     if name == "ecapa":
         from speechbrain.inference.speaker import EncoderClassifier
@@ -94,7 +94,7 @@ def adapter(
     if name == "titanet":
         from .titanet import load_titanet
 
-        return load_titanet(WEIGHTS[name], device)
+        return load_titanet(WEIGHTS[name], device, log_dir)
 
     from torchaudio.compliance.kaldi import fbank
 
@@ -369,11 +369,12 @@ def extract_one(audio: pd.DataFrame, name: str, config: dict, device: str) -> di
                     spans[fingerprint] = len(waves), len(waves) + len(segments), reason
                     waves.extend(segments)
                 if waves and backend is None:
-                    backend = (
-                        adapter(name, device, runtime=runtime)
-                        if runtime != "default"
-                        else adapter(name, device)
-                    )
+                    if name == "titanet" and "run_dir" in config:
+                        backend = adapter(name, device, log_dir=config["run_dir"])
+                    elif runtime != "default":
+                        backend = adapter(name, device, runtime=runtime)
+                    else:
+                        backend = adapter(name, device)
                 result = (
                     infer(
                         backend,

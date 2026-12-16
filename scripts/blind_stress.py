@@ -51,8 +51,8 @@ def evaluate(name, rows, ids, vectors, output):
     return result
 
 
-def subsets(audio, output):
-    ids, vectors = fused_vectors(audio, Path("embeddings/blind_production"))
+def subsets(audio, output, embeddings=Path("embeddings/blind_production")):
+    ids, vectors = fused_vectors(audio, embeddings)
     pool = audio[audio.audio_id.isin(ids)].drop_duplicates("fingerprint")
     groups = sorted(
         [g.sample(frac=1, random_state=2026) for _, g in pool.groupby("speaker")],
@@ -159,6 +159,12 @@ def main():
         "--archive", type=Path, default=Path("/tmp/speaker-libri-test-clean.tar.gz")
     )
     parser.add_argument("--device", choices=["cuda", "cpu"], default="cuda")
+    parser.add_argument(
+        "--embeddings",
+        type=Path,
+        default=Path("embeddings/blind_production"),
+        help="Embedding archive directory from clustering_summary.json for subsets",
+    )
     args = parser.parse_args()
     base = Path("reports/blind_stress")
     base.mkdir(exist_ok=True, parents=True)
@@ -171,7 +177,11 @@ def main():
             on="audio_id",
             validate="one_to_one",
         )
-    results = subsets(audio, output) if args.suite == "subsets" else run_audio(args, audio, output)
+    results = (
+        subsets(audio, output, args.embeddings)
+        if args.suite == "subsets"
+        else run_audio(args, audio, output)
+    )
     pd.DataFrame(results).to_csv(output / "metrics.csv", index=False)
 
 

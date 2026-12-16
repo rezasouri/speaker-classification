@@ -195,7 +195,7 @@ def test_production_writes_all_rejected_audio(tmp_path, monkeypatch):
     summary = production(
         source, {"frozen": "frozen.yaml", "minimum_seconds": 0.6, "dense_limit": 50}, "cpu"
     )
-    labels = pd.read_parquet("reports/speaker_labels.parquet")
+    labels = pd.read_parquet(Path(summary["output"]) / "speaker_labels.parquet")
     assert summary["clusters"] == 0
     assert set(labels.status) == {"INVALID_AUDIO", "INSUFFICIENT_SPEECH"}
     assert labels.predicted_speaker_id.eq("UNKNOWN").all()

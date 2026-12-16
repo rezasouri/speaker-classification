@@ -20,7 +20,17 @@ FORMATS = {".wav", ".flac", ".mp3", ".ogg", ".m4a", ".aac", ".opus"}
 def discover(root: Path) -> list[Path]:
     if not root.is_dir():
         raise FileNotFoundError(root)
-    return sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in FORMATS)
+    paths = []
+    for directory, subdirs, files in root.walk():
+        if directory != root and ".speaker-run" in files:
+            subdirs.clear()
+            continue
+        paths.extend(
+            directory / name
+            for name in files
+            if Path(name).suffix.lower() in FORMATS and (directory / name).is_file()
+        )
+    return sorted(paths)
 
 
 def decode(path: Path) -> tuple[np.ndarray, int, int]:

@@ -24,6 +24,7 @@ from .benchmark import (
     trial_scores,
 )
 from .clustering import confidence
+from .delivery import create_run, export_audio, record_failure, write_report
 from .evaluation import clustering_metrics, trials, verification_metrics
 from .scalability import sparse_labels
 
@@ -228,13 +229,22 @@ def unknown_counts(config: dict, frozen: dict, vectors: dict, heldout: pd.DataFr
 def production(root: Path, config: dict, device: str, *, descriptive: bool = False) -> dict:
     if descriptive:
         return _production(root, config, device, descriptive=True)
-    with TemporaryDirectory(prefix="speaker-run-") as work:
-        settings = {**config, "work_dir": Path(work)}
-        return _production(root, settings, device, descriptive=False)
+    if not root.is_dir():
+        raise FileNotFoundError(root)
+    run = create_run(Path(config.get("output", "reports")))
+    LOG.info("Run directory: %s", run)
+    try:
+        with TemporaryDirectory(prefix="speaker-run-") as work:
+            settings = {**config, "work_dir": Path(work), "run_dir": run}
+            return _production(root, settings, device, descriptive=False)
+    except Exception as error:
+        record_failure(run, error)
+        raise
 
 
 def _production(root: Path, config: dict, device: str, *, descriptive: bool) -> dict:
     start = time.monotonic()
+    run = config.get("run_dir", Path("reports"))
     blind = not descriptive and config.get("method") == "blind_merged"
     if blind:
         from .blind import MODELS, cluster_fused, fused_vectors, print_summary
@@ -258,32 +268,34 @@ def _production(root: Path, config: dict, device: str, *, descriptive: bool) -> 
             resume=config.get("resume", False),
         )
     )
-    scope = "descriptive" if descriptive else "production"
+    scope = "descriptive"
     if blind:
-        scope = "blind_production" if model == "all" else f"blind_{model}"
-        merged = {**config, "output_scope": scope, "wespeaker_runtime": "torch"}
+        merged = {**config, "wespeaker_runtime": "torch"}
     else:
         merged = {**config, **frozen["extraction"], "output_scope": scope}
     if not descriptive:
         merged.update(
             {key: config[key] for key in ("auto_batch", "batch_size", "progress") if key in config}
         )
-        if config.get("no_cache"):
-            scope = str(config["work_dir"] / "embeddings")
-            merged.update(output_scope=scope, no_cache=True)
+        scope = str(
+            (config["work_dir"] if config.get("no_cache") else Path("embeddings").resolve())
+            / run.name
+        )
+        merged["output_scope"] = scope
         if len(requested) > 1:
             merged["cache_segments"] = True
             if not config.get("resume"):
                 merged["segment_dir"] = config["work_dir"] / "segments"
-    status_file = (
-        "reports/descriptive_extraction.csv" if descriptive else "reports/production_extraction.csv"
+    status_file = str(
+        run / ("descriptive_extraction.csv" if descriptive else "production_extraction.csv")
     )
     vectors = {}
     extracted = []
     if audio.exclusion_reason.eq("").any():
         completed = extract(audio, requested, merged, device, status_file)
         if set(completed) != set(requested):
-            raise RuntimeError(f"Model extraction failed. See {status_file}")
+            missing = ", ".join(sorted(set(requested) - set(completed)))
+            raise RuntimeError(f"Model extraction failed for {missing}. See {status_file}")
         extracted = completed
     if blind:
         identifiers, matrix = (
@@ -331,13 +343,13 @@ def _production(root: Path, config: dict, device: str, *, descriptive: bool) -> 
         ["audio_id", "audio_path", "duration", "speech_duration", "quality_flags"]
     ].copy()
     output["status"] = audio.exclusion_reason.replace("", "OUTLIER")
-    failures = [
-        json.loads((Path("embeddings") / scope / name / "failures.json").read_text())
+    failures = {
+        name: json.loads((Path("embeddings") / scope / name / "failures.json").read_text())
         for name in extracted
-    ]
+    }
     insufficient = {
         identifier
-        for failure in failures
+        for failure in failures.values()
         for identifier, reason in failure.items()
         if reason == "INSUFFICIENT_SPEECH"
     }
@@ -389,18 +401,37 @@ def _production(root: Path, config: dict, device: str, *, descriptive: bool) -> 
             ]
     if blind:
         output["supporting_models"] = pd.NA
+    if not descriptive:
+        details = {}
+        failed_ids = set()
+        for name, errors in failures.items():
+            for key, reason in errors.items():
+                details.setdefault(key, []).append(f"{name}: {reason}")
+                if reason != "INSUFFICIENT_SPEECH":
+                    failed_ids.add(key)
+        output.loc[output.audio_id.isin(failed_ids), "status"] = "INFERENCE_FAILED"
+        output["detail"] = (
+            output.audio_id.map({k: " | ".join(v) for k, v in details.items()})
+            .astype("string")
+            .fillna("")
+        )
+        invalid = output.status.eq("INVALID_AUDIO")
+        if invalid.any():
+            output.loc[invalid, "detail"] = audio.loc[invalid, "decode_status"]
+        export_audio(output, run, config.get("progress", False))
     prefix = "descriptive_" if descriptive else ""
-    output.to_csv(f"reports/{prefix}speaker_labels.csv", index=False)
-    output.to_parquet(f"reports/{prefix}speaker_labels.parquet", index=False)
+    output.to_csv(run / f"{prefix}speaker_labels.csv", index=False)
+    output.to_parquet(run / f"{prefix}speaker_labels.parquet", index=False)
     output.loc[output.status != "ACCEPTED", :].to_csv(
-        f"reports/{prefix}uncertain_samples.csv", index=False
+        run / f"{prefix}uncertain_samples.csv", index=False
     )
     groups = output.loc[output.status == "ACCEPTED", :].groupby("predicted_speaker_id")
-    groups.agg(
+    group_summary = groups.agg(
         recordings=("audio_id", "size"),
         duration=("duration", "sum"),
         mean_confidence=("confidence_score", "mean"),
-    ).to_csv(f"reports/{prefix}cluster_summary.csv")
+    )
+    group_summary.to_csv(run / f"{prefix}cluster_summary.csv")
     summary = {
         "recordings": len(output),
         "algorithm": algorithm,
@@ -415,7 +446,12 @@ def _production(root: Path, config: dict, device: str, *, descriptive: bool) -> 
         truth = pd.read_parquet("metadata/ground_truth.parquet").dropna(subset=["speaker"])
         predictions = np.asarray([numeric.get(identifier, -1) for identifier in truth.audio_id])
         summary["metrics"] = clustering_metrics(truth.speaker.to_numpy(), predictions)
-    save_json(f"reports/{prefix}clustering_summary.json", summary)
+    if not descriptive:
+        summary["output"] = str(run)
+        summary["copy_errors"] = int(output.copy_error.ne("").sum())
+        summary["embedding_scope"] = None if config.get("no_cache") else scope
+        write_report(run, summary, group_summary)
+    save_json(str(run / f"{prefix}clustering_summary.json"), summary)
     return summary
 
 
