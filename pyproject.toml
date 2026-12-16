@@ -5,7 +5,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
   "torch==2.8.0", "torchaudio==2.8.0", "speechbrain>=1.0,<2",
   "huggingface-hub<1", "transformers>=4.51,<5",
-  "numpy", "scipy", "scikit-learn>=1.6", "pandas", "pyarrow",
+  "tqdm", "numpy", "scipy", "scikit-learn>=1.6", "pandas", "pyarrow",
   "soundfile", "pyyaml", "silero-vad", "matplotlib", "igraph", "leidenalg", "faiss-cpu", "onnxruntime-gpu==1.22.0",
 ]
 [dependency-groups]

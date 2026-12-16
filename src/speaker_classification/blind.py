@@ -25,7 +25,16 @@ def fused_vectors(manifest, directory: Path, *, names=MODELS):
             if ids.empty:
                 return ids.to_numpy(), np.empty((0, 0))
             models.append((model_ids, normalize(vectors[valid])))
-    matrix = normalize(np.hstack([v[index.get_indexer(ids)] for index, v in models]))
+    width = sum(v.shape[1] for _, v in models)
+    matrix = np.empty((len(ids), width), dtype=models[0][1].dtype)
+    offset = 0
+    for index, vectors in models:
+        stop = offset + vectors.shape[1]
+        positions = index.get_indexer(ids)
+        for start in range(0, len(ids), 2048):
+            matrix[start : start + 2048, offset:stop] = vectors[positions[start : start + 2048]]
+        offset = stop
+    normalize(matrix, copy=False)
     return ids.to_numpy(), matrix
 
 
@@ -141,14 +150,19 @@ def cluster_fused(matrix, seed=2026, *, single_model=False):
     ]
     merged = _merge(matrix, blocks, floor, thresholds)
     centers = normalize(np.stack([matrix[b].mean(0) for b in merged]))
-    similarities = matrix @ centers.T
-    best = similarities.argmax(1)
-    scores = similarities.max(1)
-    accepted = scores >= floor
-    if len(centers) > 1:
-        top = np.partition(similarities, -2, axis=1)[:, -2:]
-        accepted &= top[:, 1] - top[:, 0] >= 0.05
-    return np.where(accepted, best, -1), scores, float(floor)
+    # Bound the score matrix and partition workspace as the speaker count grows.
+    block = min(4096, max(1, (16 * 1024**2) // (matrix.itemsize * len(centers))))
+    for start in range(0, len(matrix), block):
+        rows = slice(start, start + block)
+        similarities = matrix[rows] @ centers.T
+        best = similarities.argmax(1)
+        scores[rows] = similarities.max(1)
+        accepted = scores[rows] >= floor
+        if len(centers) > 1:
+            similarities.partition(-2, axis=1)
+            accepted &= similarities[:, -1] - similarities[:, -2] >= 0.05
+        labels[rows] = np.where(accepted, best, -1)
+    return labels, scores, float(floor)
 
 
 def print_summary(labels, total):

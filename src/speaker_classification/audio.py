@@ -1,6 +1,8 @@
 """Read-only audio discovery, decoding and preprocessing."""
 
+import json
 import math
+import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest, sha256
@@ -10,6 +12,7 @@ import numpy as np
 import pandas as pd
 import soundfile as sf
 from scipy.signal import resample_poly
+from tqdm import tqdm
 
 FORMATS = {".wav", ".flac", ".mp3", ".ogg", ".m4a", ".aac", ".opus"}
 
@@ -62,7 +65,7 @@ def decode(path: Path) -> tuple[np.ndarray, int, int]:
     return samples, rate, samples.shape[1]
 
 
-def inspect(root: Path, path: Path, minimum: float) -> dict:
+def inspect(root: Path, path: Path, minimum: float, checkpoint: Path | None = None) -> dict:
     stat = path.stat()
     relative = path.relative_to(root)
     row = {
@@ -85,6 +88,14 @@ def inspect(root: Path, path: Path, minimum: float) -> dict:
     try:
         with path.open("rb") as stream:
             row["fingerprint"] = file_digest(stream, "sha256").hexdigest()
+        if checkpoint:
+            saved = checkpoint / f"{row['fingerprint']}{path.suffix.lower()}.json"
+            if saved.is_file():
+                try:
+                    row.update(json.loads(saved.read_text()))
+                    return row
+                except (ValueError, OSError):
+                    pass
         samples, rate, channels = decode(path)
         row.update(sample_rate=rate, channels=channels, duration=len(samples) / rate)
         if not len(samples) or not np.isfinite(samples).all():
@@ -103,6 +114,21 @@ def inspect(root: Path, path: Path, minimum: float) -> dict:
             row["exclusion_reason"] = "INSUFFICIENT_SPEECH"
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         row.update(decode_status=str(error), exclusion_reason="INVALID_AUDIO")
+    if checkpoint and row.get("decode_status") == "OK":
+        keys = (
+            "duration",
+            "speech_duration",
+            "silence_ratio",
+            "clipping",
+            "sample_rate",
+            "channels",
+            "quality_flags",
+            "exclusion_reason",
+            "decode_status",
+        )
+        temporary = saved.with_suffix(f".{os.getpid()}.{row['audio_id']}.tmp")
+        temporary.write_text(json.dumps({key: row[key] for key in keys}))
+        temporary.replace(saved)
     return row
 
 
@@ -113,13 +139,19 @@ def energy_mask(wave: np.ndarray, rate: int) -> np.ndarray:
     return rms >= max(0.001, float(np.quantile(rms, 0.95)) * 0.05)
 
 
-def manifest(root: Path, minimum: float) -> pd.DataFrame:
+def manifest(root: Path, minimum: float, *, progress=False, resume=False) -> pd.DataFrame:
     root = root.resolve()
     paths = discover(root)
     if not paths:
         raise ValueError(f"No supported audio under {root}")
-    with ThreadPoolExecutor(max_workers=8) as executor:
-        return pd.DataFrame(executor.map(lambda path: inspect(root, path, minimum), paths))
+    checkpoint = Path("cache/inspection/v1") / str(minimum) if resume else None
+    if checkpoint:
+        checkpoint.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        rows = executor.map(lambda path: inspect(root, path, minimum, checkpoint), paths)
+        return pd.DataFrame(
+            tqdm(rows, total=len(paths), desc="Scanning audio", unit="file", disable=not progress)
+        )
 
 
 def transform(wave: np.ndarray, name: str, seed: int) -> np.ndarray:

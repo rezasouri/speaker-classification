@@ -66,7 +66,7 @@ def test_single_model_cli(tmp_path, monkeypatch):
         (folder / "failures.json").write_text("{}")
         return names
 
-    monkeypatch.setattr(pipeline, "manifest", lambda root, minimum: audio)
+    monkeypatch.setattr(pipeline, "manifest", lambda root, minimum, **kwargs: audio)
     monkeypatch.setattr(pipeline, "extract", extract)
     monkeypatch.setattr(
         sys,

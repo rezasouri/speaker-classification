@@ -47,6 +47,14 @@ For a single embedding per recording, add `--model wespeaker` to the cluster com
 
 Outputs include per-recording CSV and Parquet labels, cluster summaries, and an uncertainty listing. For the previous calibrated workflow, set `method: frozen` and provide the benchmark-generated `experiments/frozen.yaml`. Only this workflow uses `acceptance_threshold`. The content-addressed, atomic vector cache allows interrupted extraction to resume by repeating the command. Benchmark, production, robustness and descriptive vector collections have separate output paths and share the content cache. Model adapters execute sequentially.
 
+### Cluster runtime options
+
+- `--batch-size auto` (default) chooses an initial limit from available CUDA memory or CPU threads. Set a positive maximum such as `--batch-size 8` to override it. CUDA out-of-memory retries lower the limit for subsequent batches of that model.
+- `--resume` saves content-keyed audio inspection results, shared segments and vectors. Repeat the command after interruption. Completed vectors are reused even in the default mode. Final clustering runs again.
+- `--no-cache` bypasses saved intermediate data. Temporary segments and embedding archives are removed on normal exit. Existing caches and final reports are separate. Use either this option or `--resume`.
+- Multi-model runs share preprocessed audio. Allow temporary disk space for up to about 640 KB per eligible recording with the default two five-second segments. Set `TMPDIR` to select a temporary volume.
+- Progress and ETA are per scan or extraction stage. Use `--no-progress` to disable the bars. Extraction reports include cache hits and the final batch limit.
+
 ## Metrics
 
 For the speaker-by-predicted-cluster contingency matrix (n_{ij}), let (a_i) and (b_j) be the row and column sums. Pairwise precision is the sum of (operatorname{choose}(n_{ij},2)) divided by the sum of (operatorname{choose}(b_j,2)). Recall uses the sum of (operatorname{choose}(a_i,2)) in the denominator. The false-merge and false-split rates are their complements. With zero predicted pairs, precision is zero when actual pairs exist and one otherwise. With zero actual pairs, recall is one.

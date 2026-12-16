@@ -14,10 +14,12 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest, sha256
 from pathlib import Path
 from typing import cast
+from zipfile import BadZipFile
 
 import numpy as np
 import pandas as pd
 import torch
+from tqdm import tqdm
 
 from .audio import audio_segments
 
@@ -150,6 +152,11 @@ def kaldi_frame_prefix(length: int) -> int:
     return 400 + ((length - 400) // 160) * 160 if length >= 400 else length
 
 
+class BatchLimit:
+    def __init__(self, size):
+        self.size = size
+
+
 def infer(
     model,
     waves: list[np.ndarray],
@@ -157,7 +164,9 @@ def infer(
     dimension: int,
     *,
     kaldi_batch: bool = False,
+    limit: BatchLimit | None = None,
 ) -> list:
+    limit = limit or BatchLimit(batch_size)
     outputs: list[np.ndarray | None] = [None] * len(waves)
     by_length = defaultdict(list)
     for index, wave in enumerate(waves):
@@ -179,6 +188,8 @@ def infer(
                 except ValueError as error:
                     LOG.warning("%s", error)
         except torch.cuda.OutOfMemoryError:
+            limit.size = max(1, min(limit.size, len(indices) // 2))
+            LOG.warning("CUDA memory pressure: reducing batch limit to %d", limit.size)
             if len(indices) == 1:
                 LOG.error("CUDA OOM on a single segment")
                 return
@@ -194,8 +205,11 @@ def infer(
         batch(indices[midpoint:], length)
 
     for length, indices in by_length.items():
-        for offset in range(0, len(indices), batch_size):
-            batch(indices[offset : offset + batch_size], length)
+        offset = 0
+        while offset < len(indices):
+            size = min(batch_size, limit.size)
+            batch(indices[offset : offset + size], length)
+            offset += size
     return outputs
 
 
@@ -232,6 +246,7 @@ def extract_one(audio: pd.DataFrame, name: str, config: dict, device: str) -> di
     vad_config = config.get("vad", "none")
     if vad_config == "silero":
         import silero_vad
+
         parameters["vad_version"] = silero_vad.__version__
         parameters["vad_onnx"] = True
 
@@ -240,7 +255,9 @@ def extract_one(audio: pd.DataFrame, name: str, config: dict, device: str) -> di
     ).hexdigest()[:20]
     folder = Path("embeddings") / config.get("output_scope", "") / name
     storage = Path("cache") / "vectors" / cache_key
-    storage.mkdir(parents=True, exist_ok=True)
+    use_cache = not config.get("no_cache")
+    if use_cache:
+        storage.mkdir(parents=True, exist_ok=True)
     folder.mkdir(parents=True, exist_ok=True)
     rows = audio.loc[audio.exclusion_reason == ""].sort_values("audio_path").reset_index(drop=True)
     vectors = {}
@@ -269,39 +286,79 @@ def extract_one(audio: pd.DataFrame, name: str, config: dict, device: str) -> di
     if config.get("cache_segments", False):
         # Include VAD config in segment cache key
         vad_config = config.get("vad", "none")
-        variant = sha256(json.dumps([parameters, vad_config, 2], sort_keys=True).encode()).hexdigest()[:20]
-        segment_cache = Path("cache/segments") / variant
+        variant = sha256(
+            json.dumps([parameters, vad_config, 2], sort_keys=True).encode()
+        ).hexdigest()[:20]
+        segment_cache = (
+            Path(
+                config.get(
+                    "segment_dir", folder.parent / "segments" if not use_cache else "cache/segments"
+                )
+            )
+            / variant
+        )
         segment_cache.mkdir(parents=True, exist_ok=True)
 
     def prepare(row):
         try:
             path = segment_cache / f"{row.fingerprint}.npz" if segment_cache else None
             if path and path.is_file():
-                with np.load(path, allow_pickle=False) as archive:
-                    segments = [archive[key] for key in archive.files]
-            else:
-                segments = audio_segments(
-                    Path(row.audio_path), config, vad_callback, row.fingerprint
-                )
-                if path:
-                    temporary = path.with_suffix(f".{os.getpid()}.tmp")
-                    with temporary.open("wb") as stream:
-                        np.savez(stream, *segments)
-                    temporary.replace(path)
+                try:
+                    with np.load(path, allow_pickle=False) as archive:
+                        segments = [archive[key] for key in archive.files]
+                    return segments, "" if segments else "INSUFFICIENT_SPEECH"
+                except (ValueError, EOFError, OSError, BadZipFile):
+                    LOG.warning("Rebuilding unreadable segments: %s", path)
+
+            segments = audio_segments(Path(row.audio_path), config, vad_callback, row.fingerprint)
+            if path:
+                temporary = path.with_suffix(f".{os.getpid()}.tmp")
+                with temporary.open("wb") as stream:
+                    np.savez(stream, *segments)
+                temporary.replace(path)
             return segments, "" if segments else "INSUFFICIENT_SPEECH"
-        except Exception as error:
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             return [], f"preprocessing: {error}"
 
-    block_size = 512 if name == "wespeaker" and config.get("segment_seconds") else 128
-    with ThreadPoolExecutor(max_workers=1 if vad_callback else 4) as executor:
+    batch_size = config["batch_size"]
+    if config.get("auto_batch"):
+        if device == "cuda":
+            free_mib = torch.cuda.mem_get_info()[0] // 2**20
+            # Reserve space for weights and CUDA workspaces before loading the adapter.
+            batch_size = max(1, min(64, (free_mib - 1024) // (256 if name == "wespeaker" else 160)))
+        else:
+            batch_size = max(1, min(16, 2 * torch.get_num_threads()))
+    limit = BatchLimit(batch_size)
+    hits = 0
+    block_size = min(128, max(32, batch_size * 2))
+    with (
+        ThreadPoolExecutor(max_workers=1 if vad_callback else 4) as executor,
+        tqdm(
+            total=len(rows),
+            desc=config.get("stage", name),
+            unit="file",
+            disable=not config.get("progress"),
+            mininterval=0.5,
+        ) as progress,
+    ):
         for start_at in range(0, len(rows), block_size):
             pending = defaultdict(list)
             for row in rows.iloc[start_at : start_at + block_size].itertuples(index=False):
                 entry = storage / f"{row.fingerprint}.npy"
-                if entry.exists():
-                    vectors[row.audio_id] = np.load(entry, allow_pickle=False)
-                else:
-                    pending[row.fingerprint].append(row)
+                if use_cache and entry.is_file():
+                    try:
+                        cached = np.load(entry, allow_pickle=False)
+                        if (
+                            cached.shape == (spec[2],)
+                            and np.isfinite(cached).all()
+                            and np.linalg.norm(cached) > 0
+                        ):
+                            vectors[row.audio_id] = cached
+                            hits += 1
+                            continue
+                    except (OSError, ValueError, EOFError):
+                        LOG.warning("Recomputing unreadable vector: %s", entry)
+                pending[row.fingerprint].append(row)
             if pending:
                 waves = []
                 spans = {}
@@ -321,9 +378,10 @@ def extract_one(audio: pd.DataFrame, name: str, config: dict, device: str) -> di
                     infer(
                         backend,
                         waves,
-                        config["batch_size"],
+                        batch_size,
                         spec[2],
                         kaldi_batch=name == "wespeaker",
+                        limit=limit,
                     )
                     if waves
                     else []
@@ -343,14 +401,20 @@ def extract_one(audio: pd.DataFrame, name: str, config: dict, device: str) -> di
                         vector = unit(np.average(good, axis=0, weights=weights))
                     else:
                         vector = unit(np.mean(good, axis=0))
-                    entry = storage / f"{fingerprint}.npy"
-                    temporary = entry.with_name(f"{fingerprint}.{os.getpid()}.tmp")
-                    with temporary.open("wb") as stream:
-                        np.save(stream, vector)
-                    temporary.replace(entry)
+                    if use_cache:
+                        entry = storage / f"{fingerprint}.npy"
+                        temporary = entry.with_name(f"{fingerprint}.{os.getpid()}.tmp")
+                        with temporary.open("wb") as stream:
+                            np.save(stream, vector)
+                        temporary.replace(entry)
                     for row in pending[fingerprint]:
                         vectors[row.audio_id] = vector
-            if start_at % 1024 == 0 or start_at + block_size >= len(rows):
+                del waves, result
+            progress.set_postfix(batch=limit.size, cached=hits, refresh=False)
+            progress.update(min(block_size, len(rows) - start_at))
+            if not config.get("progress") and (
+                start_at % 1024 == 0 or start_at + block_size >= len(rows)
+            ):
                 LOG.info("%s: %d / %d vectors", name, len(vectors), len(rows))
     identifiers = sorted(vectors)
     array = (
@@ -370,6 +434,8 @@ def extract_one(audio: pd.DataFrame, name: str, config: dict, device: str) -> di
         "sha256": checkpoint,
         "seconds": time.monotonic() - start,
         "count": len(vectors),
+        "cache_hits": hits,
+        "batch_limit": limit.size,
         "failures": len(failures),
         "device": device,
         "peak_cpu_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,

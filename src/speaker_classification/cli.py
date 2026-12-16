@@ -41,6 +41,20 @@ def main() -> None:
         if command == "cluster":
             from .blind import MODELS
 
+            caching = sub.add_mutually_exclusive_group()
+            caching.add_argument(
+                "--no-cache", action="store_true", help="Run with temporary intermediates only"
+            )
+            caching.add_argument(
+                "--resume",
+                action="store_true",
+                help="Reuse verified audio metadata, segments and vectors",
+            )
+            sub.add_argument(
+                "--batch-size", default="auto", help="auto or positive maximum batch size"
+            )
+            sub.add_argument("--no-progress", action="store_true")
+
             sub.add_argument(
                 "--model",
                 choices=("all", *MODELS),
@@ -54,8 +68,21 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     for folder in ("metadata", "reports", "experiments", "cache", "models", "embeddings"):
+        if getattr(args, "no_cache", False) and folder in {"cache", "embeddings"}:
+            continue
         Path(folder).mkdir(exist_ok=True)
     config = yaml.safe_load(args.config.read_text())
+    if args.command == "cluster":
+        if args.batch_size != "auto":
+            if not args.batch_size.isdecimal() or int(args.batch_size) < 1:
+                parser.error("--batch-size must be auto or a positive integer")
+            config["batch_size"] = int(args.batch_size)
+        config.update(
+            no_cache=args.no_cache,
+            resume=args.resume,
+            auto_batch=args.batch_size == "auto",
+            progress=not args.no_progress,
+        )
     if args.command == "cluster" and args.model is not None:
         if config.get("method") != "blind_merged":
             parser.error("--model requires the blind_merged method")

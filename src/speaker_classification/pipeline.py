@@ -6,7 +6,7 @@ import time
 from collections import Counter
 from itertools import product
 from pathlib import Path
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory, mkdtemp
 
 import numpy as np
 import pandas as pd
@@ -38,12 +38,18 @@ def extract(
     from .models import extract_one
 
     status = Path(status_path)
-    rows = pd.read_csv(status).to_dict("records") if status.exists() else []
+    rows = (
+        pd.read_csv(status).to_dict("records")
+        if status.exists() and not config.get("work_dir")
+        else []
+    )
     successful = []
-    for name in names:
+    for number, name in enumerate(names, 1):
         rows = [row for row in rows if row["model"] != name]
         try:
-            stats = extract_one(audio, name, config, device)
+            stats = extract_one(
+                audio, name, {**config, "stage": f"{number}/{len(names)} {name}"}, device
+            )
             if not stats["count"]:
                 raise RuntimeError("No valid vectors were extracted")
             rows.append({**stats, "status": "OK"})
@@ -220,6 +226,14 @@ def unknown_counts(config: dict, frozen: dict, vectors: dict, heldout: pd.DataFr
 
 
 def production(root: Path, config: dict, device: str, *, descriptive: bool = False) -> dict:
+    if descriptive:
+        return _production(root, config, device, descriptive=True)
+    with TemporaryDirectory(prefix="speaker-run-") as work:
+        settings = {**config, "work_dir": Path(work)}
+        return _production(root, settings, device, descriptive=False)
+
+
+def _production(root: Path, config: dict, device: str, *, descriptive: bool) -> dict:
     start = time.monotonic()
     blind = not descriptive and config.get("method") == "blind_merged"
     if blind:
@@ -237,7 +251,12 @@ def production(root: Path, config: dict, device: str, *, descriptive: bool = Fal
     audio = (
         pd.read_parquet("metadata/audio_manifest.parquet")
         if descriptive
-        else manifest(root, config["minimum_seconds"])
+        else manifest(
+            root,
+            config["minimum_seconds"],
+            progress=config.get("progress", False),
+            resume=config.get("resume", False),
+        )
     )
     scope = "descriptive" if descriptive else "production"
     if blind:
@@ -245,6 +264,17 @@ def production(root: Path, config: dict, device: str, *, descriptive: bool = Fal
         merged = {**config, "output_scope": scope, "wespeaker_runtime": "torch"}
     else:
         merged = {**config, **frozen["extraction"], "output_scope": scope}
+    if not descriptive:
+        merged.update(
+            {key: config[key] for key in ("auto_batch", "batch_size", "progress") if key in config}
+        )
+        if config.get("no_cache"):
+            scope = str(config["work_dir"] / "embeddings")
+            merged.update(output_scope=scope, no_cache=True)
+        if len(requested) > 1:
+            merged["cache_segments"] = True
+            if not config.get("resume"):
+                merged["segment_dir"] = config["work_dir"] / "segments"
     status_file = (
         "reports/descriptive_extraction.csv" if descriptive else "reports/production_extraction.csv"
     )
@@ -258,7 +288,8 @@ def production(root: Path, config: dict, device: str, *, descriptive: bool = Fal
     if blind:
         identifiers, matrix = (
             fused_vectors(audio, Path("embeddings") / scope, names=requested)
-            if extracted else (np.array([], dtype=str), np.empty((0, 0)))
+            if extracted
+            else (np.array([], dtype=str), np.empty((0, 0)))
         )
         labels, scores, floor = cluster_fused(
             matrix, config["seed"], single_model=len(requested) == 1
@@ -268,12 +299,16 @@ def production(root: Path, config: dict, device: str, *, descriptive: bool = Fal
     else:
         vectors = {name: load_vectors(name, scope) for name in extracted}
         identifiers = np.asarray(
-            sorted(set.intersection(*(set(index) for index in vectors.values()))) if vectors else [],
+            sorted(set.intersection(*(set(index) for index in vectors.values())))
+            if vectors
+            else [],
             dtype=str,
         )
         agreement = np.zeros(len(identifiers), dtype=int)
         if len(identifiers) > config["dense_limit"]:
-            labels, scores, agreement, algorithm = sparse_labels(vectors, identifiers, frozen, config)
+            labels, scores, agreement, algorithm = sparse_labels(
+                vectors, identifiers, frozen, config
+            )
         elif len(identifiers):
             sims = matrices(vectors, identifiers)
             sim = get_similarity(sims, candidate, frozen["calibration"])
@@ -287,7 +322,9 @@ def production(root: Path, config: dict, device: str, *, descriptive: bool = Fal
                 for name, matrix in sims.items():
                     sub = matrix[np.ix_(members, members)].copy()
                     np.fill_diagonal(sub, -np.inf)
-                    agreement[members] += sub.max(axis=1) >= frozen["calibration"]["thresholds"][name]
+                    agreement[members] += (
+                        sub.max(axis=1) >= frozen["calibration"]["thresholds"][name]
+                    )
         else:
             labels, scores, algorithm = np.array([], dtype=int), np.array([]), "empty"
     output = audio[
