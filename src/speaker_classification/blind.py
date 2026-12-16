@@ -13,10 +13,10 @@ from .clustering import graph_edges, leiden
 MODELS = ("campp", "eres2netv2", "titanet", "wespeaker")
 
 
-def fused_vectors(manifest, directory: Path):
+def fused_vectors(manifest, directory: Path, *, names=MODELS):
     ids = pd.Index(manifest.loc[manifest.exclusion_reason.eq(""), "audio_id"]).sort_values()
     models = []
-    for name in MODELS:
+    for name in names:
         with np.load(directory / name / "vectors.npz", allow_pickle=False) as data:
             vectors = data["vectors"]
             valid = np.isfinite(vectors).all(1) & (np.linalg.norm(vectors, axis=1) > 0)
@@ -56,6 +56,9 @@ def _compatible(left, right, floor, thresholds):
     scale = np.linalg.norm(left.mean(0)) * np.linalg.norm(right.mean(0))
     if np.median(cross) < floor * np.sqrt(scale) or np.quantile(cross, 0.1) < floor * scale - 0.15:
         return False
+    if thresholds is None:
+        centers = normalize(np.stack([left.mean(0), right.mean(0)]))
+        return centers[0] @ centers[1] >= floor
     votes = 0
     for a, b, threshold in zip(_views(left), _views(right), thresholds, strict=True):
         centers = normalize(np.stack([a.mean(0), b.mean(0)]))
@@ -106,7 +109,7 @@ def _merge(matrix, blocks, floor, thresholds):
     return list(active.values())
 
 
-def cluster_fused(matrix, seed=2026):
+def cluster_fused(matrix, seed=2026, *, single_model=False):
     labels = np.full(len(matrix), -1, dtype=int)
     scores = np.full(len(matrix), np.nan)
     if len(matrix) < 5:
@@ -119,10 +122,13 @@ def cluster_fused(matrix, seed=2026):
     if np.ptp(scores_sample) < 1e-6:
         return labels, scores, None
     floor = _threshold(np.asarray(scores_sample), seed)
-    i, j = rng.integers(len(matrix), size=(2, 20000))
-    thresholds = [
-        _threshold(4 * np.sum(view[i] * view[j], axis=1)[i != j], seed) for view in _views(matrix)
-    ]
+    thresholds = None
+    if not single_model:
+        i, j = rng.integers(len(matrix), size=(2, 20000))
+        thresholds = [
+            _threshold(4 * np.sum(view[i] * view[j], axis=1)[i != j], seed)
+            for view in _views(matrix)
+        ]
     edges = graph_edges(matrix, 75, float(floor), threads=1)
     groups = leiden(len(matrix), edges, 1.0, seed)
     cores = np.flatnonzero(np.bincount(groups) >= 5)

@@ -38,6 +38,14 @@ def main() -> None:
             sub.add_argument("--dataset", type=Path)
         if command in {"extract", "cluster", "robustness", "describe"}:
             sub.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+        if command == "cluster":
+            from .blind import MODELS
+
+            sub.add_argument(
+                "--model",
+                choices=("all", *MODELS),
+                help="Use one embedding model or all four (default) for blind clustering",
+            )
         if command == "evaluate":
             sub.add_argument("--split", choices=["test"], default="test")
         if command == "extract":
@@ -48,6 +56,10 @@ def main() -> None:
     for folder in ("metadata", "reports", "experiments", "cache", "models", "embeddings"):
         Path(folder).mkdir(exist_ok=True)
     config = yaml.safe_load(args.config.read_text())
+    if args.command == "cluster" and args.model is not None:
+        if config.get("method") != "blind_merged":
+            parser.error("--model requires the blind_merged method")
+        config["embedding_model"] = args.model
     root = Path(getattr(args, "dataset", None) or config.get("dataset", "."))
     if args.command == "audit":
         from .dataset import audit

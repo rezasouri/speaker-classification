@@ -225,7 +225,11 @@ def production(root: Path, config: dict, device: str, *, descriptive: bool = Fal
     if blind:
         from .blind import MODELS, cluster_fused, fused_vectors, print_summary
 
-        requested = list(MODELS)
+        model = config.get("embedding_model", "all")
+        if model != "all" and model not in MODELS:
+            raise ValueError(f"Unknown embedding model: {model}")
+        requested = list(MODELS) if model == "all" else [model]
+        LOG.info("Clustering with %s", ", ".join(requested))
     else:
         frozen = yaml.safe_load(Path(config["frozen"]).read_text())
         candidate = frozen["selection"]
@@ -237,7 +241,7 @@ def production(root: Path, config: dict, device: str, *, descriptive: bool = Fal
     )
     scope = "descriptive" if descriptive else "production"
     if blind:
-        scope = "blind_production"
+        scope = "blind_production" if model == "all" else f"blind_{model}"
         merged = {**config, "output_scope": scope, "wespeaker_runtime": "torch"}
     else:
         merged = {**config, **frozen["extraction"], "output_scope": scope}
@@ -249,14 +253,16 @@ def production(root: Path, config: dict, device: str, *, descriptive: bool = Fal
     if audio.exclusion_reason.eq("").any():
         completed = extract(audio, requested, merged, device, status_file)
         if set(completed) != set(requested):
-            raise RuntimeError("A frozen model failed. See extraction report")
+            raise RuntimeError(f"Model extraction failed. See {status_file}")
         extracted = completed
     if blind:
         identifiers, matrix = (
-            fused_vectors(audio, Path("embeddings") / scope)
+            fused_vectors(audio, Path("embeddings") / scope, names=requested)
             if extracted else (np.array([], dtype=str), np.empty((0, 0)))
         )
-        labels, scores, floor = cluster_fused(matrix, config["seed"])
+        labels, scores, floor = cluster_fused(
+            matrix, config["seed"], single_model=len(requested) == 1
+        )
         algorithm = "blind_merged"
         print_summary(labels, len(audio))
     else:

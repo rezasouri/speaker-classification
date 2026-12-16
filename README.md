@@ -43,6 +43,8 @@ uv run --locked speaker-classification cluster \
   --device auto
 ```
 
+For a single embedding per recording, add `--model wespeaker` to the cluster command. Choices are `wespeaker`, `campp`, `eres2netv2`, `titanet` and `all` (default). Single-model mode extracts only that model and uses its normalized vectors and automatic cosine threshold. All modes write to the same report filenames.
+
 Outputs include per-recording CSV and Parquet labels, cluster summaries, and an uncertainty listing. For the previous calibrated workflow, set `method: frozen` and provide the benchmark-generated `experiments/frozen.yaml`. Only this workflow uses `acceptance_threshold`. The content-addressed, atomic vector cache allows interrupted extraction to resume by repeating the command. Benchmark, production, robustness and descriptive vector collections have separate output paths and share the content cache. Model adapters execute sequentially.
 
 ## Metrics
